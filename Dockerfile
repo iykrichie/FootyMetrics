@@ -1,5 +1,5 @@
 # ==========================================
-# SoccerMatrix AI - Multi-Stage Dockerfile
+# FootyMetrics - Multi-Stage Dockerfile
 # ==========================================
 
 # Stage 1: Build & Bundle

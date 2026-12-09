@@ -1,6 +1,6 @@
 # 💻 Local Setup & Testing Guide: Docker & Native Node.js
 
-This comprehensive guide details the exact steps required to run, test, and develop **SoccerMatrix AI** locally on any laptop (macOS, Windows, or Linux) using **Docker & Docker Compose** as well as native Node.js.
+This comprehensive guide details the exact steps required to run, test, and develop **FootyMetrics** locally on any laptop (macOS, Windows, or Linux) using **Docker & Docker Compose** as well as native Node.js.
 
 ---
 
@@ -22,7 +22,7 @@ This comprehensive guide details the exact steps required to run, test, and deve
 
 ## 🐳 Running Locally with Docker (Recommended)
 
-Running SoccerMatrix AI in Docker eliminates dependency mismatches, Node version conflicts, and build discrepancies. The container packages the compiled Vite client and Express server into a hardened, production-grade container.
+Running FootyMetrics in Docker eliminates dependency mismatches, Node version conflicts, and build discrepancies. The container packages the compiled Vite client and Express server into a hardened, production-grade container.
 
 ### System Requirements
 
@@ -60,8 +60,8 @@ If not installed:
 Open your terminal (macOS/Linux terminal, Windows PowerShell, or WSL2):
 
 ```bash
-git clone https://github.com/your-org/soccermatrix-ai.git
-cd soccermatrix-ai
+git clone https://github.com/iykrichie/FootyMetrics.git
+cd FootyMetrics
 ```
 
 #### Step 2: Configure Environment Variables
@@ -81,7 +81,7 @@ PORT=3000
 NODE_ENV=production
 
 # Optional: Google Gemini API Key for deep AI match reports
-# If omitted, SoccerMatrix AI automatically runs in algorithmic model mode
+# If omitted, FootyMetrics automatically runs in algorithmic model mode
 GEMINI_API_KEY=your_gemini_api_key_here
 ```
 
@@ -105,7 +105,7 @@ docker compose up --build -d
 Verify that the application and background data sync pipelines initialized cleanly:
 
 ```bash
-docker compose logs -f soccermatrix
+docker compose logs -f footymetrics
 ```
 
 You should see logs indicating:
@@ -128,17 +128,17 @@ If you prefer not using Docker Compose, run these two commands:
 
 ```bash
 # 1. Build the Docker image
-docker build -t soccermatrix:latest .
+docker build -t footymetrics:latest .
 
 # 2. Run the container
 docker run -d \
-  --name soccermatrix_app \
+  --name footymetrics_app \
   -p 3000:3000 \
   --env-file .env \
-  soccermatrix:latest
+  footymetrics:latest
 
 # 3. View logs
-docker logs -f soccermatrix_app
+docker logs -f footymetrics_app
 ```
 
 ---
@@ -278,8 +278,8 @@ Here are common Docker commands for managing your local container:
 | **Stop and Remove Volumes** | `docker compose down -v` |
 | **Restart Container** | `docker compose restart` |
 | **Rebuild After Code Edits** | `docker compose up --build -d` |
-| **Execute Shell Inside Container** | `docker compose exec soccermatrix sh` |
-| **Inspect Container Resource Usage** | `docker stats soccermatrix_app` |
+| **Execute Shell Inside Container** | `docker compose exec footymetrics sh` |
+| **Inspect Container Resource Usage** | `docker stats footymetrics_app` |
 | **Trigger Live Data Refresh via API** | `curl -X POST http://localhost:3000/api/fixtures/sync-live` |
 
 ---
@@ -315,7 +315,7 @@ Here are common Docker commands for managing your local container:
 ### 4. Container Exits Immediately with Status 1
 - **Solution**: Check the error logs:
   ```bash
-  docker compose logs soccermatrix
+  docker compose logs footymetrics
   ```
   If you recently changed dependencies, force a clean rebuild:
   ```bash

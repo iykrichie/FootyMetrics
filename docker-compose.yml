@@ -1,11 +1,11 @@
 version: '3.8'
 
 services:
-  soccermatrix:
+  footymetrics:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: soccermatrix_app
+    container_name: footymetrics_app
     restart: unless-stopped
     ports:
       - "3000:3000"

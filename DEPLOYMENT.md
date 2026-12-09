@@ -1,6 +1,6 @@
 # 🐳 Self-Hosting & Production Deployment Guide
 
-This guide covers how to deploy **SoccerMatrix AI** to production on Linux servers, Docker containers, Cloud Run, and PM2 process managers.
+This guide covers how to deploy **FootyMetrics** to production on Linux servers, Docker containers, Cloud Run, and PM2 process managers.
 
 ---
 
@@ -56,11 +56,11 @@ CMD ["node", "dist/server.cjs"]
 version: '3.8'
 
 services:
-  soccermatrix:
+  footymetrics:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: soccermatrix_app
+    container_name: footymetrics_app
     restart: unless-stopped
     ports:
       - "3000:3000"
@@ -85,7 +85,7 @@ To launch with Docker Compose:
 docker compose up -d --build
 
 # 2. View running container logs
-docker compose logs -f soccermatrix
+docker compose logs -f footymetrics
 
 # 3. Verify health & API readiness
 curl -s http://localhost:3000/api/health
@@ -105,14 +105,14 @@ sudo npm install -g pm2
 
 ### 2. Build the Application
 ```bash
-cd /var/www/soccermatrix-ai
+cd /var/www/FootyMetrics
 npm ci
 npm run build
 ```
 
 ### 3. Start Application with PM2
 ```bash
-pm2 start dist/server.cjs --name "soccermatrix-ai" --env production
+pm2 start dist/server.cjs --name "footymetrics" --env production
 pm2 save
 pm2 startup
 ```
@@ -123,12 +123,12 @@ pm2 startup
 
 Configure Nginx to proxy port `80` / `443` to `http://127.0.0.1:3000`:
 
-`/etc/nginx/sites-available/soccermatrix`
+`/etc/nginx/sites-available/footymetrics`
 
 ```nginx
 server {
     listen 80;
-    server_name soccermatrix.yourdomain.com;
+    server_name footymetrics.yourdomain.com;
 
     location / {
         proxy_pass http://127.0.0.1:3000;
@@ -146,12 +146,12 @@ server {
 
 Enable site & SSL via Certbot:
 ```bash
-sudo ln -s /etc/nginx/sites-available/soccermatrix /etc/nginx/sites-enabled/
+sudo ln -s /etc/nginx/sites-available/footymetrics /etc/nginx/sites-enabled/
 sudo nginx -t
 sudo systemctl reload nginx
 
 # Issue free Let's Encrypt SSL certificate
-sudo certbot --nginx -d soccermatrix.yourdomain.com
+sudo certbot --nginx -d footymetrics.yourdomain.com
 ```
 
 ---
@@ -162,11 +162,11 @@ Deploy directly using Google Cloud SDK:
 
 ```bash
 # Build & submit container image
-gcloud builds submit --tag gcr.io/YOUR_PROJECT_ID/soccermatrix-app
+gcloud builds submit --tag gcr.io/YOUR_PROJECT_ID/footymetrics-app
 
 # Deploy to Cloud Run
-gcloud run deploy soccermatrix-app \
-  --image gcr.io/YOUR_PROJECT_ID/soccermatrix-app \
+gcloud run deploy footymetrics-app \
+  --image gcr.io/YOUR_PROJECT_ID/footymetrics-app \
   --platform managed \
   --region us-central1 \
   --allow-unauthenticated \
