@@ -1,15 +1,15 @@
-# ⚽ SoccerMatrix AI - Advanced Football Intelligence & Predictive Reasoning
+# ⚽ FootyMetrics: Probabilistic Football Match Modelling
 
-SoccerMatrix AI is a full-stack, probabilistic football (soccer) match prediction and tactical intelligence application powered by a **Dixon-Coles bivariate Poisson model**, **Monte Carlo (10,000 iteration) simulations**, and **Google Gemini 3.6 Flash AI** with deep reasoning for low-cost, token-efficient match analysis.
+FootyMetrics is a full-stack, probabilistic football (soccer) match prediction and tactical intelligence application powered by a **Dixon-Coles bivariate Poisson model**, **Monte Carlo (10,000 iteration) simulations**, and **Google Gemini 3.6 Flash AI** with deep reasoning for low-cost, token-efficient match analysis.
 
 ---
 
 ## 🚀 Key Features
 
-- **⭐ Today's Top High-Confidence Predictions**: Dedicated showcase highlighting highest win probability edges, expected scorelines, and recommended outcomes.
-- **Low-Cost AI & Token Optimization**: Powered by **Gemini 2.5 Flash** with response caching to eliminate redundant API token consumption.
-- **Dixon-Coles & Monte Carlo Prediction Engine**: Calculates exact score probability matrices ($P(X=x, Y=y)$), 1X2 market odds, Double Chance (1X, 2X, 12), Both Teams To Score (GG/NG), Over/Under 2.5 goals, and Expected Goals (xG).
-- **Gemini 2.5 Flash AI Tactical Breakdown**: Generates real-time, deep tactical match intelligence reports covering team form, tactical setups, key player matchups, rest cycles, weather/pitch impacts, and risk-adjusted insights.
+- **⭐ Daily Match Outlook**: Highlights the matches with the clearest outcome probabilities and their most likely scorelines.
+- **Low-Cost AI & Token Optimization**: Powered by **Gemini 3.6 Flash** with response caching to eliminate redundant API token consumption.
+- **Dixon-Coles & Monte Carlo Prediction Engine**: Calculates exact score probability matrices ($P(X=x, Y=y)$), home/draw/away outcome probabilities, both-teams-to-score and total-goals probabilities, and Expected Goals (xG).
+- **Gemini 3.6 Flash AI Tactical Breakdown**: Generates real-time, deep tactical match intelligence reports covering team form, tactical setups, key player matchups, rest cycles, weather/pitch impacts, and risk-adjusted insights.
 - **Top 5 European Leagues Coverage**: English Premier League (EPL), La Liga, Serie A, Bundesliga, and Ligue 1.
 - **Interactive Team Comparison**: Run head-to-head simulations across any two teams with 10k Monte Carlo trials.
 - **ML Model Diagnostics Lab**: Feature importance weights, probability calibration plots, backtesting Brier scores, and log-loss metrics.
@@ -47,14 +47,14 @@ SoccerMatrix AI is a full-stack, probabilistic football (soccer) match predictio
 
 ## ⚡ Quick Start: Running Locally with Docker
 
-The fastest way to test and run SoccerMatrix AI on your laptop without managing local Node.js or dependency environments is with **Docker Desktop**:
+The fastest way to test and run FootyMetrics on your laptop without managing local Node.js or dependency environments is with **Docker Desktop**:
 
 ### 1. Launch with Docker Compose (Recommended)
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/your-org/soccermatrix-ai.git
-cd soccermatrix-ai
+git clone https://github.com/iykrichie/FootyMetrics.git
+cd FootyMetrics
 
 # 2. Configure environment (optional, for Gemini AI match reports)
 cp .env.example .env
@@ -73,13 +73,13 @@ Open **`http://localhost:3000`** in your browser.
 
 ```bash
 # Build the Docker image
-docker build -t soccermatrix-ai:latest .
+docker build -t footymetrics:latest .
 
 # Run container on port 3000
-docker run -d --name soccermatrix_app -p 3000:3000 --env-file .env soccermatrix-ai:latest
+docker run -d --name footymetrics_app -p 3000:3000 --env-file .env footymetrics:latest
 
 # Check container logs
-docker logs -f soccermatrix_app
+docker logs -f footymetrics_app
 ```
 
 ### 3. Verify & Test Your Local Docker Instance
@@ -103,7 +103,7 @@ To stop the container:
 ```bash
 docker compose down
 # Or if using standalone container:
-docker stop soccermatrix_app && docker rm soccermatrix_app
+docker stop footymetrics_app && docker rm footymetrics_app
 ```
 
 ---
