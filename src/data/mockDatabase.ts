@@ -3,93 +3,9 @@ import { Fixture, H2HSummary, League, ModelPerformanceMetrics, SystemJobLog, Tea
 import { TEAMS as COMPREHENSIVE_TEAMS, getSafeTeam } from './teamsData';
 import { getRawFixturesSchedule } from './fixturesSchedule';
 import { REAL_H2H_DATABASE } from './realH2HData';
+import { LEAGUES as TOP_7_LEAGUES } from './leaguesConfig';
 
-export const LEAGUES: League[] = [
-  {
-    id: 'epl',
-    name: 'Premier League',
-    code: 'EPL',
-    country: 'England',
-    flag: '🇬🇧',
-    badge: '🏆',
-    teamCount: 20,
-    matchesAnalyzed: 380,
-    averageGoals: 2.84,
-    season: '2025/2026'
-  },
-  {
-    id: 'laliga',
-    name: 'La Liga EA Sports',
-    code: 'LIGA',
-    country: 'Spain',
-    flag: '🇪🇸',
-    badge: '⚽',
-    teamCount: 20,
-    matchesAnalyzed: 380,
-    averageGoals: 2.62,
-    season: '2025/2026'
-  },
-  {
-    id: 'bundesliga',
-    name: 'Bundesliga',
-    code: 'BL',
-    country: 'Germany',
-    flag: '🇩🇪',
-    badge: '🛡️',
-    teamCount: 18,
-    matchesAnalyzed: 306,
-    averageGoals: 3.12,
-    season: '2025/2026'
-  },
-  {
-    id: 'seriea',
-    name: 'Serie A Enilive',
-    code: 'SA',
-    country: 'Italy',
-    flag: '🇮🇹',
-    badge: '🇮🇹',
-    teamCount: 20,
-    matchesAnalyzed: 380,
-    averageGoals: 2.58,
-    season: '2025/2026'
-  },
-  {
-    id: 'ligue1',
-    name: 'Ligue 1 McDonald\'s',
-    code: 'L1',
-    country: 'France',
-    flag: '🇫🇷',
-    badge: '🐓',
-    teamCount: 18,
-    matchesAnalyzed: 306,
-    averageGoals: 2.71,
-    season: '2025/2026'
-  },
-  {
-    id: 'eredivisie',
-    name: 'Eredivisie',
-    code: 'ERE',
-    country: 'Netherlands',
-    flag: '🇳🇱',
-    badge: '🦁',
-    teamCount: 18,
-    matchesAnalyzed: 306,
-    averageGoals: 3.15,
-    season: '2025/2026'
-  },
-  {
-    id: 'ligaportugal',
-    name: 'Liga Portugal Betclic',
-    code: 'LP',
-    country: 'Portugal',
-    flag: '🇵🇹',
-    badge: '🛡️',
-    teamCount: 18,
-    matchesAnalyzed: 306,
-    averageGoals: 2.78,
-    season: '2025/2026'
-  }
-];
+export const LEAGUES: League[] = TOP_7_LEAGUES;
 
 export const TEAMS: Record<string, Team> = COMPREHENSIVE_TEAMS;
 

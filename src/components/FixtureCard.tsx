@@ -1,7 +1,7 @@
 import React from 'react';
 import { Fixture } from '../types';
-import { LEAGUES } from '../data/mockDatabase';
-import { Calendar, MapPin, Sparkles, Award, ShieldCheck, ChevronRight } from 'lucide-react';
+import { LEAGUE_MAP } from '../data/leaguesConfig';
+import { ShieldCheck, ChevronRight } from 'lucide-react';
 import { TeamLogo } from './TeamLogo';
 import { formatRelativeDateLabel } from '../utils/dateUtils';
 
@@ -10,291 +10,228 @@ interface FixtureCardProps {
   onOpenAnalysis: (fixture: Fixture) => void;
 }
 
-export const FixtureCard: React.FC<FixtureCardProps> = ({ fixture, onOpenAnalysis }) => {
-  const league = LEAGUES.find((l) => l.id === fixture.leagueId);
+function formatKickoffDateTime(dateStr: string, timeStr: string): string {
+  if (!dateStr) return timeStr || '';
+  const parts = dateStr.split('-');
+  if (parts.length === 3) {
+    const year = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10) - 1;
+    const day = parseInt(parts[2], 10);
+    const d = new Date(year, month, day);
+    const dayName = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    return `${dayName} · ${timeStr}`;
+  }
+  return `${dateStr} · ${timeStr}`;
+}
+
+export const FixtureCard: React.FC<FixtureCardProps> = React.memo(({ fixture, onOpenAnalysis }) => {
+  const league = LEAGUE_MAP[fixture.leagueId];
   const { metrics } = fixture;
   const relativeDate = formatRelativeDateLabel(fixture.kickoffDate);
-
-  const formatKickoffDateTime = (dateStr: string, timeStr: string) => {
-    if (!dateStr) return timeStr || '';
-    const parts = dateStr.split('-');
-    if (parts.length === 3) {
-      const year = parseInt(parts[0], 10);
-      const month = parseInt(parts[1], 10) - 1;
-      const day = parseInt(parts[2], 10);
-      const d = new Date(year, month, day);
-      const dayName = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-      return `${dayName} • ${timeStr}`;
-    }
-    return `${dateStr} • ${timeStr}`;
-  };
+  const bestBet = metrics.detailedMarkets?.bestRecommendedBet;
 
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all duration-200 overflow-hidden flex flex-col justify-between group">
-      
-      {/* 1. Header Bar */}
-      <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs flex-wrap sm:flex-nowrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-base">{league?.flag}</span>
-          <span className="font-bold text-slate-800 dark:text-slate-200">{league?.name}</span>
+    <article className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200/90 dark:border-slate-800/90 hover:border-slate-300 dark:hover:border-slate-700 transition-colors flex flex-col justify-between overflow-hidden">
+      <div className="p-4 sm:p-5 space-y-4">
 
-          {fixture.round && (
-            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
-              {fixture.round}
-            </span>
-          )}
+        {/* 1. Clean Unboxed Metadata Header (Zero-Pill Discipline) */}
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-center gap-1.5 min-w-0 truncate">
+            <span aria-hidden="true" className="shrink-0">{league?.flag}</span>
+            <span className="font-medium text-slate-700 dark:text-slate-300 truncate">{league?.name}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-num whitespace-nowrap">{formatKickoffDateTime(fixture.kickoffDate, fixture.kickoffTime)}</span>
+          </div>
 
-          {fixture.verification?.isVerified ? (
-            <span 
-              className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-950/70 px-1.5 py-0.5 rounded border border-emerald-300/60 dark:border-emerald-800/50 flex items-center gap-1 cursor-help"
-              title={`Independently Verified by ${fixture.verification.source}\nEvent ID: ${fixture.verification.sourceEventId}\nVerified at: ${fixture.verification.verifiedAt}\nCompetition: Verified ✓ | Teams: Verified ✓ | Kickoff: Verified ✓`}
-            >
-              <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-              <span>Verified #{fixture.verification.sourceEventId.slice(-6)}</span>
-            </span>
-          ) : fixture.isOfficialFixture ? (
-            <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-950/70 px-1.5 py-0.5 rounded border border-emerald-300/60 dark:border-emerald-800/50 flex items-center gap-0.5">
-              <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-              Verified
-            </span>
-          ) : null}
-
-          {/* Horizon Day Tag */}
-          {relativeDate.isToday ? (
-            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
-              ⚡ TODAY • MON D0
-            </span>
-          ) : relativeDate.isMonday ? (
-            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
-              MONDAY • D0
-            </span>
-          ) : relativeDate.isD7 ? (
-            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/40">
-              🎯 SUNDAY • D7
-            </span>
-          ) : (
-            <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {fixture.verification?.isVerified && (
+              <span
+                className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium cursor-help"
+                title={`Verified via ${fixture.verification.source} (#${fixture.verification.sourceEventId})`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline text-[11px]">Verified</span>
+              </span>
+            )}
+            <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+            <span className="font-num text-[11px] font-medium text-slate-600 dark:text-slate-300">
               {relativeDate.dayBadge}
             </span>
-          )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-slate-200/60 dark:bg-slate-800 px-2.5 py-1 rounded-lg">
-            <Calendar className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>{formatKickoffDateTime(fixture.kickoffDate, fixture.kickoffTime)}</span>
-          </span>
-
-          <span className="text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/80 px-2 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800/40">
-            {metrics.confidenceScore}% Conf
-          </span>
-        </div>
-      </div>
-
-      <div className="p-4 space-y-4">
-        
-        {/* 2. Main Teams Matchup Block */}
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-          
+        {/* 2. Teams Matchup & Projected xG */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 py-1">
           {/* Home Team */}
-          <div className="flex flex-col items-start text-left space-y-1.5 min-w-0">
-            <div className="flex items-center gap-2 w-full min-w-0">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex items-center gap-2.5 min-w-0">
               <TeamLogo logo={fixture.homeTeam.logo} name={fixture.homeTeam.name} className="w-8 h-8 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <h3 className="font-extrabold text-slate-900 dark:text-white text-sm sm:text-base leading-tight truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+              <div className="min-w-0">
+                <h3 className="font-heading font-semibold text-sm sm:text-[15px] text-slate-900 dark:text-white leading-snug truncate">
                   {fixture.homeTeam.name}
                 </h3>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium block">
-                  #{fixture.homeTeam.leaguePosition} • {fixture.homeTeam.points} pts
-                </span>
-              </div>
-            </div>
-
-            {/* Form Badges */}
-            <div className="flex items-center gap-1 pt-0.5">
-              <span className="text-[10px] text-slate-400 mr-0.5 font-medium">Form:</span>
-              {fixture.homeTeam.formLast5.map((item, idx) => (
-                <span
-                  key={idx}
-                  className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-extrabold text-white ${
-                    item.result === 'W'
-                      ? 'bg-emerald-500'
-                      : item.result === 'D'
-                      ? 'bg-amber-500'
-                      : 'bg-rose-500'
-                  }`}
-                  title={`${item.result} vs ${item.opponent} (${item.score})`}
-                >
-                  {item.result}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          {/* Center VS & xG Badge */}
-          <div className="flex flex-col items-center justify-center px-1">
-            <span className="text-xs font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-full border border-slate-200/80 dark:border-slate-700">
-              VS
-            </span>
-            <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-1 whitespace-nowrap bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-200/60 dark:border-emerald-800/40">
-              {metrics.homeExpectedGoals} - {metrics.awayExpectedGoals} xG
-            </span>
-          </div>
-
-          {/* Away Team */}
-          <div className="flex flex-col items-end text-right space-y-1.5 min-w-0">
-            <div className="flex items-center gap-2 justify-end w-full min-w-0">
-              <div className="min-w-0 flex-1">
-                <h3 className="font-extrabold text-slate-900 dark:text-white text-sm sm:text-base leading-tight truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-                  {fixture.awayTeam.name}
-                </h3>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium block">
-                  #{fixture.awayTeam.leaguePosition} • {fixture.awayTeam.points} pts
-                </span>
-              </div>
-              <TeamLogo logo={fixture.awayTeam.logo} name={fixture.awayTeam.name} className="w-8 h-8 shrink-0" />
-            </div>
-
-            {/* Form Badges */}
-            <div className="flex items-center gap-1 pt-0.5 justify-end">
-              <span className="text-[10px] text-slate-400 ml-0.5 font-medium order-last">:Form</span>
-              {fixture.awayTeam.formLast5.map((item, idx) => (
-                <span
-                  key={idx}
-                  className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-extrabold text-white ${
-                    item.result === 'W'
-                      ? 'bg-emerald-500'
-                      : item.result === 'D'
-                      ? 'bg-amber-500'
-                      : 'bg-rose-500'
-                  }`}
-                  title={`${item.result} vs ${item.opponent} (${item.score})`}
-                >
-                  {item.result}
-                </span>
-              ))}
-            </div>
-          </div>
-
-        </div>
-
-        {/* 3. Recommended Best Bet Banner */}
-        {metrics.detailedMarkets?.bestRecommendedBet && (
-          <div className="p-3 bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-xl border border-emerald-500/40 shadow-sm flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/30">
-                <Award className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 bg-emerald-950/80 px-1.5 py-0.5 rounded border border-emerald-800/80">
-                    Best Bet: {metrics.detailedMarkets.bestRecommendedBet.marketCode}
-                  </span>
-                  <span className="text-xs font-bold text-white truncate">
-                    {metrics.detailedMarkets.bestRecommendedBet.selection}
-                  </span>
-                </div>
-                <p className="text-[10px] text-slate-300 truncate mt-0.5">
-                  {metrics.detailedMarkets.bestRecommendedBet.reasoning}
+                <p className="font-num text-[11px] text-slate-500 dark:text-slate-400">
+                  #{fixture.homeTeam.leaguePosition} · {fixture.homeTeam.points} pts
                 </p>
               </div>
             </div>
-
-            <div className="text-right shrink-0">
-              <span className="text-[10px] font-black text-emerald-400 bg-emerald-950/90 px-2 py-1 rounded-lg border border-emerald-500/30 block">
-                {metrics.detailedMarkets.bestRecommendedBet.confidenceScore}% Conf
-              </span>
+            <div className="flex items-center gap-1" aria-label="Home last 5 form">
+              {fixture.homeTeam.formLast5.map((item, idx) => (
+                <span
+                  key={idx}
+                  title={`${item.result} vs ${item.opponent} (${item.score})`}
+                  className={`font-num w-4 h-4 rounded-sm flex items-center justify-center text-[10px] font-semibold ${
+                    item.result === 'W'
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300'
+                      : item.result === 'D'
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
+                      : 'bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300'
+                  }`}
+                >
+                  {item.result}
+                </span>
+              ))}
             </div>
           </div>
-        )}
 
-        {/* 4. Segmented 1X2 Machine Learning Probability Bar */}
+          {/* Center Projected xG */}
+          <div className="text-center px-1.5">
+            <div className="font-num text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap">
+              {metrics.homeExpectedGoals} – {metrics.awayExpectedGoals}
+            </div>
+            <div className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">
+              proj. xG
+            </div>
+          </div>
+
+          {/* Away Team */}
+          <div className="min-w-0 space-y-1.5 text-right">
+            <div className="flex items-center justify-end gap-2.5 min-w-0">
+              <div className="min-w-0">
+                <h3 className="font-heading font-semibold text-sm sm:text-[15px] text-slate-900 dark:text-white leading-snug truncate">
+                  {fixture.awayTeam.name}
+                </h3>
+                <p className="font-num text-[11px] text-slate-500 dark:text-slate-400">
+                  #{fixture.awayTeam.leaguePosition} · {fixture.awayTeam.points} pts
+                </p>
+              </div>
+              <TeamLogo logo={fixture.awayTeam.logo} name={fixture.awayTeam.name} className="w-8 h-8 shrink-0" />
+            </div>
+            <div className="flex items-center justify-end gap-1" aria-label="Away last 5 form">
+              {fixture.awayTeam.formLast5.map((item, idx) => (
+                <span
+                  key={idx}
+                  title={`${item.result} vs ${item.opponent} (${item.score})`}
+                  className={`font-num w-4 h-4 rounded-sm flex items-center justify-center text-[10px] font-semibold ${
+                    item.result === 'W'
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300'
+                      : item.result === 'D'
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
+                      : 'bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300'
+                  }`}
+                >
+                  {item.result}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Segmented 1X2 Probability Bar */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-            <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-              <span>{fixture.homeTeam.shortName} Win</span>
-              <span>({metrics.homeWinProb}%)</span>
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-700 dark:text-slate-300 font-medium">
+              {fixture.homeTeam.shortName}{' '}
+              <span className="font-num font-semibold text-emerald-700 dark:text-emerald-400">{metrics.homeWinProb}%</span>
             </span>
-            <span className="text-amber-600 dark:text-amber-400">
-              Draw ({metrics.drawProb}%)
+            <span className="text-slate-500 dark:text-slate-400">
+              Draw <span className="font-num font-semibold text-slate-700 dark:text-slate-200">{metrics.drawProb}%</span>
             </span>
-            <span className="text-blue-600 dark:text-blue-400 flex items-center gap-1">
-              <span>{fixture.awayTeam.shortName} Win</span>
-              <span>({metrics.awayWinProb}%)</span>
+            <span className="text-slate-700 dark:text-slate-300 font-medium">
+              {fixture.awayTeam.shortName}{' '}
+              <span className="font-num font-semibold text-sky-700 dark:text-sky-400">{metrics.awayWinProb}%</span>
             </span>
           </div>
 
-          <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex shadow-inner">
+          <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
             <div
-              className="bg-emerald-500 transition-all duration-500"
+              className="bg-emerald-600 dark:bg-emerald-500 transition-all duration-300"
               style={{ width: `${metrics.homeWinProb}%` }}
-              title={`Home Win: ${metrics.homeWinProb}%`}
             />
             <div
-              className="bg-amber-400 transition-all duration-500"
+              className="bg-slate-300 dark:bg-slate-600 transition-all duration-300"
               style={{ width: `${metrics.drawProb}%` }}
-              title={`Draw: ${metrics.drawProb}%`}
             />
             <div
-              className="bg-blue-500 transition-all duration-500"
+              className="bg-sky-600 dark:bg-sky-500 transition-all duration-300"
               style={{ width: `${metrics.awayWinProb}%` }}
-              title={`Away Win: ${metrics.awayWinProb}%`}
             />
           </div>
         </div>
 
-        {/* 5. Key Market Probabilities Grid (1X, 2X, GG, O 2.5) */}
+        {/* 4. Secondary Markets Row (Flat Hairline Grid, Zero Pill Clutter) */}
         {metrics.detailedMarkets && (
-          <div className="grid grid-cols-4 gap-1.5 pt-1 text-center text-[11px]">
-            <div className="p-1.5 bg-emerald-50 dark:bg-emerald-950/50 rounded-lg border border-emerald-200/60 dark:border-emerald-800/40">
-              <span className="text-[10px] text-slate-400 font-semibold block">1X</span>
-              <span className="font-extrabold text-emerald-700 dark:text-emerald-300">
+          <div className="grid grid-cols-4 divide-x divide-slate-200/80 dark:divide-slate-800 border-y border-slate-100 dark:border-slate-800/80 py-2.5 text-center">
+            <div className="px-1">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">1X</span>
+              <span className="font-num text-xs font-semibold text-slate-900 dark:text-slate-100">
                 {metrics.detailedMarkets.doubleChance.homeOrDraw1X.probability}%
               </span>
             </div>
-
-            <div className="p-1.5 bg-blue-50 dark:bg-blue-950/50 rounded-lg border border-blue-200/60 dark:border-blue-800/40">
-              <span className="text-[10px] text-slate-400 font-semibold block">2X</span>
-              <span className="font-extrabold text-blue-700 dark:text-blue-300">
+            <div className="px-1">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">2X</span>
+              <span className="font-num text-xs font-semibold text-slate-900 dark:text-slate-100">
                 {metrics.detailedMarkets.doubleChance.awayOrDraw2X.probability}%
               </span>
             </div>
-
-            <div className="p-1.5 bg-amber-50 dark:bg-amber-950/50 rounded-lg border border-amber-200/60 dark:border-amber-800/40">
-              <span className="text-[10px] text-slate-400 font-semibold block">GG (BTTS)</span>
-              <span className="font-extrabold text-amber-700 dark:text-amber-300">
+            <div className="px-1">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">BTTS</span>
+              <span className="font-num text-xs font-semibold text-slate-900 dark:text-slate-100">
                 {metrics.detailedMarkets.bothTeamsToScore.ggYes.probability}%
               </span>
             </div>
-
-            <div className="p-1.5 bg-purple-50 dark:bg-purple-950/50 rounded-lg border border-purple-200/60 dark:border-purple-800/40">
-              <span className="text-[10px] text-slate-400 font-semibold block">Over 2.5</span>
-              <span className="font-extrabold text-purple-700 dark:text-purple-300">
+            <div className="px-1">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">O 2.5</span>
+              <span className="font-num text-xs font-semibold text-slate-900 dark:text-slate-100">
                 {metrics.detailedMarkets.goalTotals.over2_5.probability}%
               </span>
             </div>
           </div>
         )}
 
+        {/* 5. Top Model Pick Summary */}
+        {bestBet && (
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="min-w-0">
+              <span className="text-slate-500 dark:text-slate-400">Model pick: </span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {bestBet.selection}
+              </span>
+              <span className="text-slate-400 dark:text-slate-500"> · {bestBet.marketCode}</span>
+            </div>
+            <span className="font-num text-xs font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+              {bestBet.confidenceScore}% conf
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* 6. Card Footer with Action Button */}
-      <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">
-          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <span className="truncate">{fixture.venue.split(',')[0]}</span>
-        </div>
-
+      {/* 6. Footer Action Row (44px Touch Target) */}
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/70 dark:bg-slate-900/60 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-3">
+        <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+          {fixture.venue.split(',')[0]}
+        </span>
         <button
+          type="button"
           onClick={() => onOpenAnalysis(fixture)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition-all shadow-sm hover:shadow-emerald-600/30 shrink-0"
+          className="inline-flex items-center gap-1 px-4 py-2 min-h-[40px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
         >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>Deep Analysis</span>
+          <span>Analyze</span>
           <ChevronRight className="w-3.5 h-3.5" />
         </button>
       </div>
-
-    </div>
+    </article>
   );
-};
+});
+
+FixtureCard.displayName = 'FixtureCard';

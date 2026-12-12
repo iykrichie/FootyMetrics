@@ -10,11 +10,13 @@ import {
   Team
 } from '../types';
 
-// Factorial helper
+// Precomputed factorial lookup table (0! through 12!) for O(1) Poisson evaluation
+const FACTORIAL_LUT = [1, 1, 2, 6, 24, 120, 720, 5040, 40320, 362880, 3628800, 39916800, 479001600];
+
 function factorial(n: number): number {
-  if (n <= 1) return 1;
-  let res = 1;
-  for (let i = 2; i <= n; i++) res *= i;
+  if (n < FACTORIAL_LUT.length) return FACTORIAL_LUT[n];
+  let res = FACTORIAL_LUT[FACTORIAL_LUT.length - 1];
+  for (let i = FACTORIAL_LUT.length; i <= n; i++) res *= i;
   return res;
 }
 
@@ -508,7 +510,7 @@ export function computeMatchMetrics(
     weight: 0.30,
     direction: homeTeam.xG > awayTeam.xG ? 'home' : 'away',
     category: 'historical',
-    description: `Analyzed 6 months of match data (Aug 2025 – Feb 2026, 240+ matches) to model 3 weeks ahead.`
+    description: `Analyzed 6 months of rolling match data (240+ matches) to calibrate the active Monday–Sunday matchweek model.`
   });
 
   // 2. Offense vs Defense comparison

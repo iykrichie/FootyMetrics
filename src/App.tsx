@@ -1,39 +1,79 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Fixture, League, Team, SiteAdminSettings } from './types';
 import { Header } from './components/Header';
+import { WorkspaceToolbar } from './components/WorkspaceToolbar';
 import { MatchPredictionsSummary } from './components/MatchPredictionsSummary';
-import { MatchAnalysisModal } from './components/MatchAnalysisModal';
-import { LeagueStandingsTable } from './components/LeagueStandingsTable';
-import { TeamComparisonView } from './components/TeamComparisonView';
-import { AIReportsDigest } from './components/AIReportsDigest';
-import { MLModelLab } from './components/MLModelLab';
-import { ArchitectureDocs } from './components/ArchitectureDocs';
-import { PredictionHistoryView } from './components/PredictionHistoryView';
 import { Footer } from './components/Footer';
-import { DocsModal } from './components/DocsModal';
 import { VerticalAdBanner } from './components/VerticalAdBanner';
-import { AdminPanelModal } from './components/AdminPanelModal';
-import { UserAuthModal } from './components/UserAuthModal';
-import { LEAGUES, TEAMS } from './data/mockDatabase';
-import { parseDateString, getWeeklyForecastRanges } from './utils/dateUtils';
-import { Megaphone, ExternalLink, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { LEAGUES } from './data/leaguesConfig';
+import { getCurrentWeekRange } from './utils/dateUtils';
+import { ExternalLink, ShieldAlert } from 'lucide-react';
+
+// Code-split secondary views and modals so initial bundle only ships the core dashboard
+const PredictionHistoryView = lazy(() =>
+  import('./components/PredictionHistoryView').then((m) => ({ default: m.PredictionHistoryView }))
+);
+const LeagueStandingsTable = lazy(() =>
+  import('./components/LeagueStandingsTable').then((m) => ({ default: m.LeagueStandingsTable }))
+);
+const TeamComparisonView = lazy(() =>
+  import('./components/TeamComparisonView').then((m) => ({ default: m.TeamComparisonView }))
+);
+const AIReportsDigest = lazy(() =>
+  import('./components/AIReportsDigest').then((m) => ({ default: m.AIReportsDigest }))
+);
+const MLModelLab = lazy(() =>
+  import('./components/MLModelLab').then((m) => ({ default: m.MLModelLab }))
+);
+const ArchitectureDocs = lazy(() =>
+  import('./components/ArchitectureDocs').then((m) => ({ default: m.ArchitectureDocs }))
+);
+const MatchAnalysisModal = lazy(() =>
+  import('./components/MatchAnalysisModal').then((m) => ({ default: m.MatchAnalysisModal }))
+);
+const DocsModal = lazy(() =>
+  import('./components/DocsModal').then((m) => ({ default: m.DocsModal }))
+);
+const AdminPanelModal = lazy(() =>
+  import('./components/AdminPanelModal').then((m) => ({ default: m.AdminPanelModal }))
+);
+const UserAuthModal = lazy(() =>
+  import('./components/UserAuthModal').then((m) => ({ default: m.UserAuthModal }))
+);
+
+const TabLoadingFallback: React.FC = () => (
+  <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 animate-pulse">
+    <div className="h-6 w-56 rounded-md bg-slate-200 dark:bg-slate-800" />
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="h-24 rounded-lg bg-slate-100 dark:bg-slate-800/70" />
+      <div className="h-24 rounded-lg bg-slate-100 dark:bg-slate-800/70" />
+      <div className="h-24 rounded-lg bg-slate-100 dark:bg-slate-800/70" />
+    </div>
+    <div className="h-64 rounded-lg bg-slate-100 dark:bg-slate-800/50" />
+  </div>
+);
 
 export default function App() {
-  const [leagues, setLeagues] = useState<League[]>(LEAGUES);
+  const [leagues] = useState<League[]>(LEAGUES);
   const [selectedLeagueId, setSelectedLeagueId] = useState<string>('all');
-  const [selectedWeekend, setSelectedWeekend] = useState<number>(1);
   const [selectedHorizon, setSelectedHorizon] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<string>('fixtures');
-  
+
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
-  const [teams, setTeams] = useState<Team[]>(Object.values(TEAMS));
+  const [isLoadingFixtures, setIsLoadingFixtures] = useState<boolean>(true);
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [isLoadingTeams, setIsLoadingTeams] = useState<boolean>(false);
   const [isFixtureDataUnavailable, setIsFixtureDataUnavailable] = useState<boolean>(false);
   const [fixtureDataErrorMessage, setFixtureDataErrorMessage] = useState<string | null>(null);
-  const [verificationStats, setVerificationStats] = useState<{ totalVerified: number; source: string; leaguesCount: number } | null>(null);
-  
+
   const [selectedFixtureForModal, setSelectedFixtureForModal] = useState<Fixture | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    const saved = localStorage.getItem('footymetrics_theme');
+    if (saved === 'dark') return true;
+    if (saved === 'light') return false;
+    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+  });
 
   const [isDocsModalOpen, setIsDocsModalOpen] = useState<boolean>(false);
   const [docsInitialTab, setDocsInitialTab] = useState<'architecture' | 'local' | 'deployment' | 'model'>('architecture');
@@ -47,117 +87,121 @@ export default function App() {
     return localStorage.getItem('soccermatrix_vip_email') || localStorage.getItem('footymetrics_vip_email');
   });
 
-  const handleRegisterSuccess = (email: string) => {
+  const handleRegisterSuccess = useCallback((email: string) => {
     setIsRegisteredUser(true);
     setUserEmail(email);
+    localStorage.setItem('footymetrics_vip_user', 'true');
+    localStorage.setItem('footymetrics_vip_email', email);
     localStorage.setItem('soccermatrix_vip_user', 'true');
     localStorage.setItem('soccermatrix_vip_email', email);
-  };
+  }, []);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     setIsRegisteredUser(false);
     setUserEmail(null);
     localStorage.removeItem('soccermatrix_vip_user');
     localStorage.removeItem('soccermatrix_vip_email');
     localStorage.removeItem('footymetrics_vip_user');
     localStorage.removeItem('footymetrics_vip_email');
-  };
+  }, []);
 
   // Admin & Ads State
   const [isAdminOpen, setIsAdminOpen] = useState<boolean>(false);
   const [adminSettings, setAdminSettings] = useState<SiteAdminSettings | null>(null);
 
-  // Sync dark class on document element
+  // Sync dark class & persist theme preference
   useEffect(() => {
-    if (darkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
+    document.documentElement.classList.toggle('dark', darkMode);
+    localStorage.setItem('footymetrics_theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
   // Load Admin Settings
-  const loadAdminSettings = () => {
+  const loadAdminSettings = useCallback(() => {
     fetch('/api/admin/settings')
       .then((res) => res.json())
       .then((data) => {
         if (data.settings) setAdminSettings(data.settings);
       })
       .catch((err) => console.warn('Could not fetch site settings:', err));
-  };
+  }, []);
 
   useEffect(() => {
     loadAdminSettings();
     if (window.location.pathname.includes('admin') || window.location.hash.includes('admin')) {
       setIsAdminOpen(true);
     }
-  }, []);
+  }, [loadAdminSettings]);
+
+  // Lazy-load team dataset from /api/teams only when Standings or Team Comparison is opened
+  useEffect(() => {
+    if ((activeTab === 'standings' || activeTab === 'compare') && teams.length === 0 && !isLoadingTeams) {
+      const controller = new AbortController();
+      setIsLoadingTeams(true);
+      fetch('/api/teams', { signal: controller.signal })
+        .then((res) => (res.ok ? res.json() : []))
+        .then((data: Team[]) => {
+          if (Array.isArray(data)) {
+            setTeams(data);
+          }
+          setIsLoadingTeams(false);
+        })
+        .catch((err) => {
+          if (err?.name !== 'AbortError') {
+            console.warn('Could not load team directory:', err);
+            setIsLoadingTeams(false);
+          }
+        });
+      return () => controller.abort();
+    }
+  }, [activeTab, teams.length, isLoadingTeams]);
 
   // Track Ad Clicks
-  const handleAdClick = (position: 'left' | 'right' | 'mobile') => {
+  const handleAdClick = useCallback((position: 'left' | 'right' | 'mobile') => {
     fetch('/api/admin/ad-click', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ position })
     }).catch(() => {});
-  };
+  }, []);
 
   // Check verification status of the data pipeline
-  const checkVerificationStatus = () => {
-    fetch('/api/fixtures/verification-status')
+  const checkVerificationStatus = useCallback((signal?: AbortSignal) => {
+    fetch('/api/fixtures/verification-status', { signal })
       .then((res) => res.json())
       .then((status) => {
-        setVerificationStats({
-          totalVerified: status.totalVerifiedFixtures || 0,
-          source: status.source || 'ESPN Scoreboard API',
-          leaguesCount: status.leaguesCount || 7
-        });
         if (status.isFixtureDataUnavailable) {
           setIsFixtureDataUnavailable(true);
         }
       })
-      .catch(() => {});
-  };
-
-  useEffect(() => {
-    checkVerificationStatus();
-
-    // Auto-detect active slate with verified matches
-    fetch('/api/fixtures')
-      .then((res) => (res.ok ? res.json() : []))
-      .then((allVerified: Fixture[]) => {
-        if (Array.isArray(allVerified) && allVerified.length > 0) {
-          const weeklyRanges = getWeeklyForecastRanges();
-          const w1Count = allVerified.filter((f) => f.kickoffDate >= weeklyRanges[1].startDate && f.kickoffDate <= weeklyRanges[1].endDate).length;
-          const w2Count = allVerified.filter((f) => f.kickoffDate >= weeklyRanges[2].startDate && f.kickoffDate <= weeklyRanges[2].endDate).length;
-          const w3Count = allVerified.filter((f) => f.kickoffDate >= weeklyRanges[3].startDate && f.kickoffDate <= weeklyRanges[3].endDate).length;
-
-          if (w1Count === 0) {
-            if (w2Count > 0) {
-              setSelectedWeekend(2);
-            } else if (w3Count > 0) {
-              setSelectedWeekend(3);
-            }
-          }
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          console.warn('Verification status check failed:', err);
         }
-      })
-      .catch(() => {});
+      });
   }, []);
 
-  // Load Fixtures strictly from verified football data pipeline
-  const loadFixtures = () => {
-    let url = `/api/fixtures?weekend=${selectedWeekend}`;
+  useEffect(() => {
+    const controller = new AbortController();
+    checkVerificationStatus(controller.signal);
+    return () => controller.abort();
+  }, [checkVerificationStatus]);
+
+  // Load Fixtures strictly from verified football data pipeline (single week: Monday through Sunday)
+  const loadFixtures = useCallback((signal?: AbortSignal) => {
+    const params = new URLSearchParams();
     if (selectedLeagueId !== 'all') {
-      url += `&leagueId=${selectedLeagueId}`;
+      params.set('leagueId', selectedLeagueId);
     }
     if (selectedHorizon && selectedHorizon !== 'all') {
-      url += `&horizon=${selectedHorizon}`;
+      params.set('horizon', selectedHorizon);
     }
+    const queryString = params.toString();
+    const url = queryString ? `/api/fixtures?${queryString}` : '/api/fixtures';
 
-    const weeklyRanges = getWeeklyForecastRanges();
-    const currentWeekRange = weeklyRanges[selectedWeekend as 1 | 2 | 3] || weeklyRanges[1];
+    const activeWeek = getCurrentWeekRange();
+    setIsLoadingFixtures(true);
 
-    fetch(url)
+    fetch(url, { signal })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP error ${res.status}`);
         return res.json();
@@ -167,6 +211,7 @@ export default function App() {
           setIsFixtureDataUnavailable(true);
           setFixtureDataErrorMessage(data.message || 'Verified fixture data is currently unavailable.');
           setFixtures([]);
+          setIsLoadingFixtures(false);
           return;
         }
 
@@ -174,26 +219,31 @@ export default function App() {
         setIsFixtureDataUnavailable(false);
         setFixtureDataErrorMessage(null);
 
-        // Enforce strict Monday (D0) to Sunday (D7) date boundary for the active weekly cycle
+        // Enforce strict Monday through Sunday (7-day) date boundary for the active matchweek
         const strictlyBounded = list
-          .filter((f) => f.kickoffDate >= currentWeekRange.startDate && f.kickoffDate <= currentWeekRange.endDate)
+          .filter((f) => f.kickoffDate >= activeWeek.startDate && f.kickoffDate <= activeWeek.endDate)
           .sort((a, b) => a.kickoffDate.localeCompare(b.kickoffDate) || a.kickoffTime.localeCompare(b.kickoffTime));
         setFixtures(strictlyBounded);
+        setIsLoadingFixtures(false);
       })
       .catch((err) => {
+        if (err?.name === 'AbortError') return;
         console.warn('Verified fixture service communication failed:', err);
         setIsFixtureDataUnavailable(true);
         setFixtureDataErrorMessage('Unable to reach verified football data source. Under strict data integrity rules, no fixtures are fabricated or inferred.');
         setFixtures([]);
+        setIsLoadingFixtures(false);
       });
-  };
+  }, [selectedLeagueId, selectedHorizon]);
 
   useEffect(() => {
-    loadFixtures();
-  }, [selectedLeagueId, selectedWeekend, selectedHorizon]);
+    const controller = new AbortController();
+    loadFixtures(controller.signal);
+    return () => controller.abort();
+  }, [loadFixtures]);
 
   // Trigger Data Refresh pipeline
-  const handleRefreshData = () => {
+  const handleRefreshData = useCallback(() => {
     setIsRefreshing(true);
     fetch('/api/jobs/trigger-refresh', { method: 'POST' })
       .then((res) => res.json())
@@ -206,210 +256,223 @@ export default function App() {
         console.error('Refresh error:', err);
         setIsRefreshing(false);
       });
-  };
+  }, [loadFixtures, checkVerificationStatus]);
 
-  const handleOpenDocsModal = (tab?: 'architecture' | 'local' | 'deployment' | 'model') => {
+  const handleOpenDocsModal = useCallback((tab?: 'architecture' | 'local' | 'deployment' | 'model') => {
     setDocsInitialTab(tab || 'architecture');
     setIsDocsModalOpen(true);
-  };
+  }, []);
+
+  const handleToggleDarkMode = useCallback(() => setDarkMode((prev) => !prev), []);
+  const handleOpenAdmin = useCallback(() => setIsAdminOpen(true), []);
+  const handleOpenRegistration = useCallback(() => setIsAuthModalOpen(true), []);
+  const handleNavigateToHistory = useCallback(() => setActiveTab('history'), []);
+
+  const showWorkspaceToolbar = activeTab === 'fixtures' || activeTab === 'standings';
 
   return (
-    <div className={`min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors font-sans antialiased`}>
-      
-      {/* Optional Top Announcement Bar */}
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 transition-colors font-sans antialiased pb-16 md:pb-0">
+
+      {/* Optional Site Announcement (Non-Sticky to preserve mobile viewport budget) */}
       {adminSettings?.announcementText && (
-        <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white text-xs font-semibold py-2 px-4 text-center shadow-inner flex items-center justify-center gap-2">
-          <Megaphone className="w-3.5 h-3.5 animate-bounce shrink-0" />
-          <span>{adminSettings.announcementText}</span>
+        <div className="bg-emerald-700 dark:bg-emerald-900/90 text-white text-xs font-medium py-2 px-4 text-center">
+          {adminSettings.announcementText}
         </div>
       )}
 
-      {/* Maintenance Mode Warning if active */}
+      {/* Maintenance Mode Notice */}
       {adminSettings?.maintenanceMode && (
-        <div className="bg-amber-500 text-slate-950 text-xs font-extrabold py-2 px-4 text-center flex items-center justify-center gap-2">
+        <div className="bg-amber-500 text-slate-950 text-xs font-semibold py-2 px-4 text-center flex items-center justify-center gap-2">
           <ShieldAlert className="w-4 h-4 shrink-0" />
-          <span>SYSTEM NOTICE: Site Owner Maintenance Mode Active. Some live API sync schedules are paused.</span>
+          <span>Maintenance Mode Active: Scheduled background data syncs are temporarily paused.</span>
         </div>
       )}
 
-      {/* Top Header Navigation */}
+      {/* Single-Row Top Bar + Mobile Bottom Tab Bar */}
       <Header
-        leagues={leagues}
-        selectedLeagueId={selectedLeagueId}
-        onSelectLeague={setSelectedLeagueId}
-        selectedWeekend={selectedWeekend}
-        onSelectWeekend={setSelectedWeekend}
-        selectedHorizon={selectedHorizon}
-        onSelectHorizon={setSelectedHorizon}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onRefreshData={handleRefreshData}
         isRefreshing={isRefreshing}
         darkMode={darkMode}
-        onToggleDarkMode={() => setDarkMode(!darkMode)}
-        onOpenAdmin={() => setIsAdminOpen(true)}
+        onToggleDarkMode={handleToggleDarkMode}
         isRegisteredUser={isRegisteredUser}
         userEmail={userEmail}
-        onOpenRegistration={() => setIsAuthModalOpen(true)}
+        onOpenRegistration={handleOpenRegistration}
       />
 
-      {/* Responsive Layout with Left Vertical Side Ads and Enlarged Table View */}
-      <div className="flex-1 w-full max-w-[1750px] mx-auto px-2 sm:px-4 lg:px-6 py-6 flex items-start gap-4 xl:gap-6 justify-start">
-        
-        {/* Left Vertical Ad Column */}
+      {/* Responsive Workspace Shell (1440px Desktop Baseline, Mobile/Tablet Fluid) */}
+      <div className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex items-start gap-6 xl:gap-8">
+
+        {/* Optional Left Sponsor Rail on XL Desktop */}
         {adminSettings && (
           <VerticalAdBanner
             leftSlot={adminSettings.leftAd}
             rightSlot={adminSettings.rightAd}
-            onAdClick={(pos) => handleAdClick(pos)}
+            onAdClick={handleAdClick}
           />
         )}
 
-        {/* Enlarged Main Application Content & Table View */}
+        {/* Primary Content Column */}
         <main className="flex-1 min-w-0 w-full">
-          
-          {/* Mobile Sponsor Banner if enabled */}
+
+          {/* Mobile / Compact Sponsor Notice if enabled */}
           {adminSettings?.mobileAd && adminSettings.mobileAd.enabled && (
-            <div className="mb-4 lg:hidden bg-slate-900 border border-slate-800 rounded-2xl p-3 text-white flex items-center justify-between gap-3 shadow-md">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="text-xl">⚡</span>
-                <div className="truncate text-xs">
-                  <span className="font-bold text-amber-400 block truncate">{adminSettings.mobileAd.title}</span>
-                  <span className="text-[11px] text-slate-300 truncate block">{adminSettings.mobileAd.subtitle}</span>
-                </div>
+            <div className="mb-5 2xl:hidden bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Sponsored</p>
+                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{adminSettings.mobileAd.title}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{adminSettings.mobileAd.subtitle}</p>
               </div>
               <a
                 href={adminSettings.mobileAd.ctaUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => handleAdClick('mobile')}
-                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-xl whitespace-nowrap flex items-center gap-1 shrink-0"
+                className="px-3.5 py-2 min-h-[40px] bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 shrink-0 transition-colors"
               >
                 <span>{adminSettings.mobileAd.ctaText}</span>
-                <ExternalLink className="w-3 h-3 stroke-[2.5]" />
+                <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
           )}
 
           {/* Strict Data Integrity Alert Banner if Source Feed is Unavailable */}
           {isFixtureDataUnavailable && (
-            <div className="mb-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 text-amber-900 dark:text-amber-200 flex items-start sm:items-center justify-between gap-3 shadow-xs">
+            <div className="mb-6 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-xl p-4 text-amber-950 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start sm:items-center gap-3 min-w-0">
                 <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
-                <div className="text-xs">
-                  <span className="font-extrabold block sm:inline mr-1 text-amber-800 dark:text-amber-300">
-                    Strict Verified Data Policy Active:
-                  </span>
-                  <span>
-                    {fixtureDataErrorMessage || 'Official fixture feed unavailable. Under strict data integrity rules, no match fixtures are fabricated or inferred.'}
-                  </span>
-                </div>
+                <p className="text-xs leading-relaxed">
+                  <strong className="font-semibold">Verified data unavailable: </strong>
+                  {fixtureDataErrorMessage || 'Official fixture feed is temporarily unreachable. Under strict integrity rules, no matches are fabricated.'}
+                </p>
               </div>
               <button
+                type="button"
                 onClick={handleRefreshData}
                 disabled={isRefreshing}
-                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-xl whitespace-nowrap shrink-0 transition disabled:opacity-50"
+                className="px-4 py-2 min-h-[40px] bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
               >
-                {isRefreshing ? 'Verifying...' : 'Retry Verify'}
+                {isRefreshing ? 'Verifying...' : 'Retry Sync'}
               </button>
             </div>
+          )}
+
+          {/* Non-Sticky Workspace Context Bar (Leagues + Active Monday–Sunday Matchweek) */}
+          {showWorkspaceToolbar && (
+            <WorkspaceToolbar
+              leagues={leagues}
+              selectedLeagueId={selectedLeagueId}
+              onSelectLeague={setSelectedLeagueId}
+              showWeekSummary={activeTab === 'fixtures'}
+              totalFixturesCount={activeTab === 'fixtures' ? fixtures.length : undefined}
+            />
           )}
 
           {/* TAB 1: MATCH PREDICTIONS SUMMARY */}
           {activeTab === 'fixtures' && (
             <MatchPredictionsSummary
               fixtures={fixtures}
-              selectedWeekend={selectedWeekend}
+              isLoading={isLoadingFixtures}
               selectedLeagueId={selectedLeagueId}
               onSelectLeague={setSelectedLeagueId}
               onOpenAnalysis={setSelectedFixtureForModal}
-              onNavigateToHistory={() => setActiveTab('history')}
+              onNavigateToHistory={handleNavigateToHistory}
               selectedHorizon={selectedHorizon}
               onSelectHorizon={setSelectedHorizon}
               isDataUnavailable={isFixtureDataUnavailable}
               onRetrySync={handleRefreshData}
-              onSelectWeekend={setSelectedWeekend}
             />
           )}
 
-          {/* TAB 1.5: PREDICTION WIN / LOSS HISTORY TRACKER */}
-          {activeTab === 'history' && (
-            <PredictionHistoryView
-              fixtures={fixtures}
-              leagues={leagues}
-            />
-          )}
+          {/* LAZY-LOADED SECONDARY VIEWS */}
+          {activeTab !== 'fixtures' && (
+            <Suspense fallback={<TabLoadingFallback />}>
+              {activeTab === 'history' && (
+                <PredictionHistoryView
+                  fixtures={fixtures}
+                  leagues={leagues}
+                />
+              )}
 
-          {/* TAB 2: LEAGUE STANDINGS & FORM */}
-          {activeTab === 'standings' && (
-            <LeagueStandingsTable
-              leagues={leagues}
-              selectedLeagueId={selectedLeagueId === 'all' ? 'epl' : selectedLeagueId}
-              onSelectLeague={setSelectedLeagueId}
-              teams={teams}
-            />
-          )}
+              {activeTab === 'standings' && (
+                isLoadingTeams && teams.length === 0 ? (
+                  <TabLoadingFallback />
+                ) : (
+                  <LeagueStandingsTable
+                    leagues={leagues}
+                    selectedLeagueId={selectedLeagueId === 'all' ? 'epl' : selectedLeagueId}
+                    onSelectLeague={setSelectedLeagueId}
+                    teams={teams}
+                  />
+                )
+              )}
 
-          {/* TAB 3: TEAM COMPARISON */}
-          {activeTab === 'compare' && (
-            <TeamComparisonView teams={teams} />
-          )}
+              {activeTab === 'compare' && (
+                isLoadingTeams && teams.length === 0 ? (
+                  <TabLoadingFallback />
+                ) : (
+                  <TeamComparisonView teams={teams} />
+                )
+              )}
 
-          {/* TAB 4: AI MATCH REPORTS & DIGEST */}
-          {activeTab === 'ai-reports' && (
-            <AIReportsDigest
-              onSelectFixture={setSelectedFixtureForModal}
-              isRegisteredUser={isRegisteredUser}
-              onOpenRegistration={() => setIsAuthModalOpen(true)}
-            />
-          )}
+              {activeTab === 'ai-reports' && (
+                <AIReportsDigest
+                  onSelectFixture={setSelectedFixtureForModal}
+                  isRegisteredUser={isRegisteredUser}
+                  onOpenRegistration={handleOpenRegistration}
+                />
+              )}
 
-          {/* TAB 5: ML MODEL LAB & DIAGNOSTICS */}
-          {activeTab === 'ml-lab' && (
-            <MLModelLab />
-          )}
+              {activeTab === 'ml-lab' && <MLModelLab />}
 
-          {/* TAB 6: SYSTEM ARCHITECTURE & API DOCS */}
-          {activeTab === 'architecture' && (
-            <ArchitectureDocs />
+              {activeTab === 'architecture' && <ArchitectureDocs />}
+            </Suspense>
           )}
         </main>
       </div>
 
-      {/* Footer Navigation & Documentation Links */}
-      <Footer onOpenDocs={handleOpenDocsModal} onOpenAdmin={() => setIsAdminOpen(true)} />
+      {/* Clean Footer */}
+      <Footer onOpenDocs={handleOpenDocsModal} onOpenAdmin={handleOpenAdmin} />
 
-      {/* Deep Match Analysis Modal */}
-      <MatchAnalysisModal
-        fixture={selectedFixtureForModal}
-        onClose={() => setSelectedFixtureForModal(null)}
-        isRegisteredUser={isRegisteredUser}
-        onOpenRegistration={() => setIsAuthModalOpen(true)}
-      />
+      {/* On-Demand Code-Split Modals (mounted only when open) */}
+      <Suspense fallback={null}>
+        {selectedFixtureForModal && (
+          <MatchAnalysisModal
+            fixture={selectedFixtureForModal}
+            onClose={() => setSelectedFixtureForModal(null)}
+            isRegisteredUser={isRegisteredUser}
+            onOpenRegistration={handleOpenRegistration}
+          />
+        )}
 
-      {/* User VIP Registration & Login Modal */}
-      <UserAuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        isRegisteredUser={isRegisteredUser}
-        userEmail={userEmail}
-        onRegisterSuccess={handleRegisterSuccess}
-        onLogout={handleLogout}
-      />
+        {isAuthModalOpen && (
+          <UserAuthModal
+            isOpen={isAuthModalOpen}
+            onClose={() => setIsAuthModalOpen(false)}
+            isRegisteredUser={isRegisteredUser}
+            userEmail={userEmail}
+            onRegisterSuccess={handleRegisterSuccess}
+            onLogout={handleLogout}
+          />
+        )}
 
-      {/* Full Documentation & Developer Setup Modal */}
-      <DocsModal
-        isOpen={isDocsModalOpen}
-        initialTab={docsInitialTab}
-        onClose={() => setIsDocsModalOpen(false)}
-      />
+        {isDocsModalOpen && (
+          <DocsModal
+            isOpen={isDocsModalOpen}
+            initialTab={docsInitialTab}
+            onClose={() => setIsDocsModalOpen(false)}
+          />
+        )}
 
-      {/* Site Owner Admin Control Modal */}
-      <AdminPanelModal
-        isOpen={isAdminOpen}
-        onClose={() => setIsAdminOpen(false)}
-        onSettingsUpdated={loadAdminSettings}
-      />
+        {isAdminOpen && (
+          <AdminPanelModal
+            isOpen={isAdminOpen}
+            onClose={() => setIsAdminOpen(false)}
+            onSettingsUpdated={loadAdminSettings}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

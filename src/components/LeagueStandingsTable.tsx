@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useDeferredValue } from 'react';
 import { League, Team } from '../types';
-import { Search, Trophy, TrendingUp, ShieldCheck, Activity } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { TeamLogo } from './TeamLogo';
 
 interface LeagueStandingsTableProps {
@@ -13,68 +13,73 @@ interface LeagueStandingsTableProps {
 export const LeagueStandingsTable: React.FC<LeagueStandingsTableProps> = ({
   leagues,
   selectedLeagueId,
-  onSelectLeague,
   teams
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredQuery = useDeferredValue(searchQuery);
 
   const currentLeague = leagues.find((l) => l.id === selectedLeagueId) || leagues[0];
 
-  const filteredTeams = teams
-    .filter((t) => t.leagueId === currentLeague.id)
-    .filter((t) => t.name.toLowerCase().includes(searchQuery.toLowerCase()))
-    .sort((a, b) => a.leaguePosition - b.leaguePosition);
+  const filteredTeams = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase();
+    return teams
+      .filter((t) => t.leagueId === currentLeague.id)
+      .filter((t) => (!q ? true : t.name.toLowerCase().includes(q)))
+      .sort((a, b) => a.leaguePosition - b.leaguePosition);
+  }, [teams, currentLeague.id, deferredQuery]);
 
   return (
     <div className="space-y-4">
-      {/* Table Header Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-        <div className="flex items-center gap-3">
-          <span className="text-3xl">{currentLeague.flag}</span>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <span>{currentLeague.name} Table</span>
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                Season {currentLeague.season}
-              </span>
+      {/* Header Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#111827] p-4 sm:p-5 rounded-xl border border-slate-200/90 dark:border-slate-800/90">
+        <div className="flex items-center gap-3 min-w-0">
+          <span aria-hidden="true" className="text-2xl shrink-0">{currentLeague.flag}</span>
+          <div className="min-w-0">
+            <h2 className="font-heading text-lg font-bold text-slate-900 dark:text-white truncate">
+              {currentLeague.name} Standings
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Avg Goals/Game: <strong>{currentLeague.averageGoals}</strong> • {currentLeague.teamCount} Teams
+              <span>Season {currentLeague.season}</span>
+              <span aria-hidden="true"> · </span>
+              <span>Avg <span className="font-num font-medium text-slate-700 dark:text-slate-300">{currentLeague.averageGoals}</span> goals/game</span>
+              <span aria-hidden="true"> · </span>
+              <span className="font-num">{currentLeague.teamCount}</span> clubs
             </p>
           </div>
         </div>
 
-        {/* Search Bar */}
+        {/* Search Input */}
         <div className="relative w-full sm:w-64">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            type="text"
+            type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter team..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            placeholder="Filter club..."
+            aria-label="Filter club in standings"
+            className="w-full pl-9 pr-3 py-2 min-h-[42px] sm:min-h-[38px] text-xs rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none transition-colors"
           />
         </div>
       </div>
 
-      {/* Standings Data Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+      {/* Responsive Standings Data Table (Sticky Club Column on Mobile) */}
+      <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200/90 dark:border-slate-800/90 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-slate-800 uppercase tracking-wider text-[10px]">
+            <thead className="bg-slate-50/90 dark:bg-slate-900/80 text-slate-500 dark:text-slate-400 font-medium border-b border-slate-200/90 dark:border-slate-800">
               <tr>
-                <th className="py-3 px-4 w-12 text-center">Pos</th>
-                <th className="py-3 px-4">Club</th>
-                <th className="py-3 px-3 text-center">MP</th>
-                <th className="py-3 px-3 text-center">W</th>
-                <th className="py-3 px-3 text-center">D</th>
-                <th className="py-3 px-3 text-center">L</th>
-                <th className="py-3 px-3 text-center">GF</th>
-                <th className="py-3 px-3 text-center">GA</th>
-                <th className="py-3 px-3 text-center">GD</th>
-                <th className="py-3 px-3 text-center">xG / xGA</th>
-                <th className="py-3 px-3 text-center">Form (Last 5)</th>
-                <th className="py-3 px-4 text-center font-bold text-slate-900 dark:text-white">PTS</th>
+                <th className="py-3 px-3 sm:px-4 w-12 text-center">#</th>
+                <th className="py-3 px-3 sm:px-4 sticky left-0 bg-slate-50 dark:bg-slate-900 z-10 min-w-[160px]">Club</th>
+                <th className="py-3 px-3 text-right">MP</th>
+                <th className="py-3 px-3 text-right">W</th>
+                <th className="py-3 px-3 text-right">D</th>
+                <th className="py-3 px-3 text-right">L</th>
+                <th className="py-3 px-3 text-right">GF</th>
+                <th className="py-3 px-3 text-right">GA</th>
+                <th className="py-3 px-3 text-right">GD</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">xG / xGA</th>
+                <th className="py-3 px-3 text-center whitespace-nowrap">Last 5</th>
+                <th className="py-3 px-4 text-right font-semibold text-slate-900 dark:text-white">PTS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -88,52 +93,54 @@ export const LeagueStandingsTable: React.FC<LeagueStandingsTableProps> = ({
                     key={team.id}
                     className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                   >
-                    <td className="py-3 px-4 text-center font-bold">
+                    <td className="py-3 px-3 sm:px-4 text-center font-num">
                       <span
-                        className={`inline-block w-6 h-6 rounded-full leading-6 text-center text-[11px] ${
+                        className={`inline-block w-6 text-center font-semibold ${
                           isUCL
-                            ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 font-extrabold'
+                            ? 'text-emerald-700 dark:text-emerald-400'
                             : isRelegation
-                            ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-400 font-extrabold'
-                            : 'text-slate-600 dark:text-slate-400'
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
                         {team.leaguePosition}
                       </span>
                     </td>
 
-                    <td className="py-3 px-4 font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                      <TeamLogo logo={team.logo} name={team.name} className="w-5 h-5" />
-                      <span>{team.name}</span>
+                    <td className="py-3 px-3 sm:px-4 sticky left-0 bg-white dark:bg-[#111827] font-semibold text-slate-900 dark:text-white">
+                      <div className="flex items-center gap-2.5 whitespace-nowrap">
+                        <TeamLogo logo={team.logo} name={team.name} className="w-5 h-5 shrink-0" />
+                        <span className="truncate max-w-[150px] sm:max-w-none">{team.name}</span>
+                      </div>
                     </td>
 
-                    <td className="py-3 px-3 text-center text-slate-600 dark:text-slate-300 font-medium">{team.played}</td>
-                    <td className="py-3 px-3 text-center text-slate-600 dark:text-slate-300">{team.won}</td>
-                    <td className="py-3 px-3 text-center text-slate-600 dark:text-slate-300">{team.drawn}</td>
-                    <td className="py-3 px-3 text-center text-slate-600 dark:text-slate-300">{team.lost}</td>
-                    <td className="py-3 px-3 text-center text-slate-600 dark:text-slate-300">{team.goalsScored}</td>
-                    <td className="py-3 px-3 text-center text-slate-600 dark:text-slate-300">{team.goalsConceded}</td>
-                    <td className="py-3 px-3 text-center font-bold">
-                      <span className={gd > 0 ? 'text-emerald-600 dark:text-emerald-400' : gd < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500'}>
+                    <td className="py-3 px-3 text-right font-num text-slate-600 dark:text-slate-300">{team.played}</td>
+                    <td className="py-3 px-3 text-right font-num text-slate-600 dark:text-slate-300">{team.won}</td>
+                    <td className="py-3 px-3 text-right font-num text-slate-600 dark:text-slate-300">{team.drawn}</td>
+                    <td className="py-3 px-3 text-right font-num text-slate-600 dark:text-slate-300">{team.lost}</td>
+                    <td className="py-3 px-3 text-right font-num text-slate-600 dark:text-slate-300">{team.goalsScored}</td>
+                    <td className="py-3 px-3 text-right font-num text-slate-600 dark:text-slate-300">{team.goalsConceded}</td>
+                    <td className="py-3 px-3 text-right font-num font-semibold">
+                      <span className={gd > 0 ? 'text-emerald-700 dark:text-emerald-400' : gd < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500'}>
                         {gd > 0 ? `+${gd}` : gd}
                       </span>
                     </td>
 
-                    <td className="py-3 px-3 text-center text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    <td className="py-3 px-3 text-right font-num text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       {team.xG} / {team.xGA}
                     </td>
 
-                    <td className="py-3 px-3 text-center">
+                    <td className="py-3 px-3">
                       <div className="flex items-center justify-center gap-1">
                         {team.formLast5.map((f, i) => (
                           <span
                             key={i}
-                            className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold text-white ${
+                            className={`font-num w-4 h-4 rounded-sm flex items-center justify-center text-[10px] font-semibold ${
                               f.result === 'W'
-                                ? 'bg-emerald-500'
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300'
                                 : f.result === 'D'
-                                ? 'bg-amber-500'
-                                : 'bg-rose-500'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
+                                : 'bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300'
                             }`}
                           >
                             {f.result}
@@ -142,7 +149,7 @@ export const LeagueStandingsTable: React.FC<LeagueStandingsTableProps> = ({
                       </div>
                     </td>
 
-                    <td className="py-3 px-4 text-center text-sm font-extrabold text-slate-900 dark:text-white bg-slate-50/50 dark:bg-slate-800/30">
+                    <td className="py-3 px-4 text-right font-num text-sm font-bold text-slate-900 dark:text-white bg-slate-50/50 dark:bg-slate-900/40">
                       {team.points}
                     </td>
                   </tr>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 
 interface TeamLogoProps {
   logo: string;
@@ -7,35 +7,38 @@ interface TeamLogoProps {
   fallbackEmoji?: string;
 }
 
-export const TeamLogo: React.FC<TeamLogoProps> = ({
+export const TeamLogo: React.FC<TeamLogoProps> = React.memo(({
   logo,
   name,
   className = 'w-6 h-6',
   fallbackEmoji = '⚽'
 }) => {
-  const isUrl = logo && (logo.startsWith('http://') || logo.startsWith('https://') || logo.startsWith('/'));
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [logo]);
+
+  const isUrl =
+    !imgFailed &&
+    Boolean(logo) &&
+    (logo.startsWith('http://') || logo.startsWith('https://') || logo.startsWith('/'));
 
   if (isUrl) {
     return (
       <img
         src={logo}
         alt={name}
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         className={`${className} object-contain inline-block shrink-0`}
-        onError={(e) => {
-          // If image fails to load, replace with text emoji
-          const parent = e.currentTarget.parentElement;
-          if (parent) {
-            e.currentTarget.style.display = 'none';
-            const span = document.createElement('span');
-            span.className = 'text-xl leading-none';
-            span.textContent = fallbackEmoji;
-            parent.appendChild(span);
-          }
-        }}
+        onError={() => setImgFailed(true)}
       />
     );
   }
 
-  return <span className="text-xl leading-none shrink-0 inline-block">{logo || fallbackEmoji}</span>;
-};
+  return <span className="text-xl leading-none shrink-0 inline-block">{(!imgFailed && logo) || fallbackEmoji}</span>;
+});
+
+TeamLogo.displayName = 'TeamLogo';

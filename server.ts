@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'path';
+import zlib from 'node:zlib';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 
@@ -16,9 +17,46 @@ import {
 } from './src/data/predictionHistoryData.ts';
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json());
+app.disable('x-powered-by');
+app.use(express.json({ limit: '1mb' }));
+
+// Zero-dependency Brotli / Gzip compression for /api/* JSON payloads (> 1 KB)
+app.use('/api', (req, res, next) => {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  const originalJson = res.json.bind(res);
+
+  res.json = ((body: unknown) => {
+    const serialized = JSON.stringify(body);
+    if (serialized.length < 1024) {
+      return originalJson(body);
+    }
+
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+    if (acceptEncoding.includes('br')) {
+      const compressed = zlib.brotliCompressSync(serialized, {
+        params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 }
+      });
+      res.setHeader('Content-Encoding', 'br');
+      res.setHeader('Content-Length', compressed.length);
+      return res.end(compressed);
+    }
+
+    if (acceptEncoding.includes('gzip')) {
+      const compressed = zlib.gzipSync(serialized, { level: 6 });
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Length', compressed.length);
+      return res.end(compressed);
+    }
+
+    return originalJson(body);
+  }) as typeof res.json;
+
+  next();
+});
 
 // In-memory cache for verified fixture data & generated AI reports
 // STRICT POLICY: Only independently verified fixtures from official data feeds are stored.
@@ -81,35 +119,64 @@ const cacheStats = {
 };
 
 // Background sync for verified fixtures from official football data feeds (Top 7 leagues)
-let initialSyncPromise: Promise<void> | null = null;
-async function syncLiveFixtures() {
-  try {
-    console.log('🔄 [Verified Fixture Pipeline] Syncing verified match fixtures across Top 7 leagues from ESPN API...');
-    const verified = await fetchAllVerifiedTop7Fixtures();
+// Deduplicates concurrent requests so overlapping calls share a single upstream sync promise.
+let activeSyncPromise: Promise<void> | null = null;
+let lastSyncDurationMs = 0;
 
-    if (verified && verified.length > 0) {
-      allFixturesCache = verified;
-      isFixtureDataUnavailable = false;
-      lastSyncError = null;
-      cacheStats.lastSyncTimestamp = new Date().toISOString();
-      cacheStats.liveSyncHits += 1;
-      console.log(`🛡️ [Verified Fixture Pipeline] Active verified fixtures: ${verified.length} matches across all 7 leagues.`);
-    } else {
+function syncLiveFixtures(): Promise<void> {
+  if (activeSyncPromise) {
+    return activeSyncPromise;
+  }
+
+  activeSyncPromise = (async () => {
+    const t0 = Date.now();
+    try {
+      console.log('🔄 [Verified Fixture Pipeline] Syncing verified match fixtures across Top 7 leagues from ESPN API...');
+      const verified = await fetchAllVerifiedTop7Fixtures();
+      lastSyncDurationMs = Date.now() - t0;
+
+      if (verified && verified.length > 0) {
+        allFixturesCache = verified;
+        isFixtureDataUnavailable = false;
+        lastSyncError = null;
+        cacheStats.lastSyncTimestamp = new Date().toISOString();
+        cacheStats.liveSyncHits += 1;
+        console.log(
+          `🛡️ [Verified Fixture Pipeline] Active verified fixtures: ${verified.length} matches across all 7 leagues (${lastSyncDurationMs}ms).`
+        );
+      } else {
+        if (allFixturesCache.length === 0) {
+          isFixtureDataUnavailable = true;
+          lastSyncError = 'No verified match fixtures returned by official feed.';
+          console.warn('⚠️ [Verified Fixture Pipeline] Verified feed returned 0 matches. Strict policy prohibits falling back to fabricated data.');
+        }
+      }
+    } catch (err: any) {
+      lastSyncDurationMs = Date.now() - t0;
+      console.error('❌ [Verified Fixture Pipeline] Sync error:', err);
       if (allFixturesCache.length === 0) {
         isFixtureDataUnavailable = true;
-        lastSyncError = 'No verified match fixtures returned by official feed.';
-        console.warn('⚠️ [Verified Fixture Pipeline] Verified feed returned 0 matches. Strict policy prohibits falling back to fabricated data.');
+        lastSyncError = err?.message || 'Failed to reach verified football data source';
       }
+    } finally {
+      activeSyncPromise = null;
     }
-  } catch (err: any) {
-    console.error('❌ [Verified Fixture Pipeline] Sync error:', err);
-    if (allFixturesCache.length === 0) {
-      isFixtureDataUnavailable = true;
-      lastSyncError = err?.message || 'Failed to reach verified football data source';
-    }
-  }
+  })();
+
+  return activeSyncPromise;
 }
-initialSyncPromise = syncLiveFixtures();
+
+const initialSyncPromise = syncLiveFixtures();
+
+// Background TTL refresh loop (respects adminSettings.autoSyncEnabled & cacheTtlMinutes)
+setInterval(() => {
+  if (!adminSettings.autoSyncEnabled || adminSettings.maintenanceMode) return;
+  const ageMs = Date.now() - new Date(cacheStats.lastSyncTimestamp).getTime();
+  const ttlMs = Math.max(5, adminSettings.cacheTtlMinutes || 30) * 60 * 1000;
+  if (ageMs >= ttlMs) {
+    syncLiveFixtures().catch(() => {});
+  }
+}, 60 * 1000).unref();
 
 // Helper to get Gemini client
 let aiClient: GoogleGenAI | null = null;
@@ -131,55 +198,68 @@ function getGeminiClient(): GoogleGenAI | null {
 
 // Health check
 app.get('/api/health', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
   res.json({
     status: 'online',
     timestamp: new Date().toISOString(),
     leaguesCount: LEAGUES.length,
     cachedFixturesCount: allFixturesCache.length,
+    lastSyncDurationMs,
     geminiConfigured: !!process.env.GEMINI_API_KEY
   });
 });
 
 // Get Leagues
 app.get('/api/leagues', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
   res.json(LEAGUES);
 });
 
-// Get Fixtures (with weekly horizon, date range, or present day / D+7 filtering)
+// Get Teams (lazy-loaded by Standings & Team Comparison views to keep client bundle lean)
+app.get('/api/teams', (req, res) => {
+  const leagueId = req.query.leagueId as string | undefined;
+  let teamsList = Object.values(TEAMS);
+  if (leagueId && leagueId !== 'all') {
+    teamsList = teamsList.filter((t) => t.leagueId === leagueId);
+  }
+  res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+  res.json(teamsList);
+});
+
+// Get Fixtures (strictly bounded to the active single week: Monday through Sunday)
 app.get('/api/fixtures', async (req, res) => {
-  if (allFixturesCache.length === 0 && initialSyncPromise) {
+  if (allFixturesCache.length === 0 && (activeSyncPromise || initialSyncPromise)) {
     try {
-      await initialSyncPromise;
+      await (activeSyncPromise || initialSyncPromise);
     } catch (_) {}
   }
 
+  if (isFixtureDataUnavailable && allFixturesCache.length === 0) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      error: 'FIXTURE_DATA_UNAVAILABLE',
+      message: lastSyncError || 'Verified fixture data is currently unavailable. No fixtures are fabricated or inferred.'
+    });
+  }
+
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+
   const leagueId = req.query.leagueId as string | undefined;
-  const weekend = req.query.weekend ? parseInt(req.query.weekend as string, 10) : undefined;
-  const horizon = req.query.horizon as string | undefined; // 'today' | 'monday' | 'sunday' | 'all'
+  const horizon = req.query.horizon as string | undefined; // 'today' | 'monday' | 'sunday' | 'all' | 'YYYY-MM-DD'
   const date = req.query.date as string | undefined; // YYYY-MM-DD
   const startDate = req.query.startDate as string | undefined;
   const endDate = req.query.endDate as string | undefined;
   const dayOffset = req.query.dayOffset !== undefined ? parseInt(req.query.dayOffset as string, 10) : undefined;
 
-  const weeklyRanges = getWeeklyForecastRanges();
-  const currentWeekMonday = weeklyRanges[1].startDate;
+  const activeWeek = getWeeklyForecastRanges()[1];
 
-  // Never return past fixtures from yesterday or older
-  let result = allFixturesCache.filter((f) => f.kickoffDate >= currentWeekMonday);
+  // Strict single-week boundary: Monday (startDate) through Sunday (endDate) ONLY (7 days)
+  let result = allFixturesCache.filter(
+    (f) => f.kickoffDate >= activeWeek.startDate && f.kickoffDate <= activeWeek.endDate
+  );
 
   if (leagueId && leagueId !== 'all') {
     result = result.filter((f) => f.leagueId === leagueId);
-  }
-
-  // Filter by weekly horizon block (1 = Current Week, 2 = Week +1, 3 = Week +2)
-  // Each week is strictly bounded from its Monday to Sunday (e.g. 21 - 27 September)
-  if (weekend && [1, 2, 3].includes(weekend)) {
-    const range = weeklyRanges[weekend as 1 | 2 | 3];
-    if (range) {
-      result = result.filter((f) => f.kickoffDate >= range.startDate && f.kickoffDate <= range.endDate);
-    } else {
-      result = result.filter((f) => f.weekendNumber === weekend);
-    }
   }
 
   // Filter by specific day offset (e.g. 0 for today)
@@ -193,25 +273,24 @@ app.get('/api/fixtures', async (req, res) => {
     result = result.filter((f) => f.kickoffDate === date);
   }
 
-  // Filter by date range (startDate to endDate)
+  // Filter by custom sub-range within the active Monday–Sunday week
   if (startDate && endDate) {
     result = result.filter((f) => f.kickoffDate >= startDate && f.kickoffDate <= endDate);
   }
 
-  // Filter by named horizon (Monday D0, Sunday D7, Today, or rolling)
-  const activeRange = (weekend && [1, 2, 3].includes(weekend)) ? weeklyRanges[weekend as 1 | 2 | 3] : weeklyRanges[1];
+  // Filter by named day within the active Monday–Sunday week
   if (horizon === 'monday' || horizon === 'd0') {
-    result = result.filter((f) => f.kickoffDate === activeRange.startDate);
+    result = result.filter((f) => f.kickoffDate === activeWeek.startDate);
   } else if (horizon === 'sunday' || horizon === 'd7' || horizon === 'd7_exact') {
-    result = result.filter((f) => f.kickoffDate === activeRange.endDate);
+    result = result.filter((f) => f.kickoffDate === activeWeek.endDate);
   } else if (horizon === 'today') {
     const todayStr = getRelativeDateStr(0);
     result = result.filter((f) => f.kickoffDate === todayStr);
-  } else if (horizon === 'week') {
-    result = result.filter((f) => f.kickoffDate >= activeRange.startDate && f.kickoffDate <= activeRange.endDate);
+  } else if (horizon && /^\d{4}-\d{2}-\d{2}$/.test(horizon)) {
+    result = result.filter((f) => f.kickoffDate === horizon);
   }
 
-  // Always sort chronologically: from Monday (D0) up to Sunday (D7)
+  // Always sort chronologically: Monday through Sunday
   result.sort((a, b) => a.kickoffDate.localeCompare(b.kickoffDate) || a.kickoffTime.localeCompare(b.kickoffTime));
 
   res.json(result);
@@ -219,18 +298,29 @@ app.get('/api/fixtures', async (req, res) => {
 
 // Verification Integrity Status Endpoint (MUST BE BEFORE :id route)
 app.get('/api/fixtures/verification-status', (req, res) => {
-  const verifiedCount = allFixturesCache.filter(f => f.verification?.isVerified).length;
+  const activeWeek = getWeeklyForecastRanges()[1];
+  const weekFixtures = allFixturesCache.filter(
+    (f) => f.kickoffDate >= activeWeek.startDate && f.kickoffDate <= activeWeek.endDate
+  );
+  const verifiedCount = weekFixtures.filter((f) => f.verification?.isVerified).length;
   const leagueCounts: Record<string, number> = {};
-  allFixturesCache.forEach(f => {
+  weekFixtures.forEach((f) => {
     leagueCounts[f.leagueId] = (leagueCounts[f.leagueId] || 0) + 1;
   });
 
   res.json({
     verifiedFixturesPolicy: 'STRICT_OFFICIAL_ONLY',
+    schedulePolicy: 'SINGLE_WEEK_MONDAY_TO_SUNDAY',
+    activeWeekWindow: {
+      startDate: activeWeek.startDate,
+      endDate: activeWeek.endDate,
+      rangeText: activeWeek.rangeText,
+      days: 7
+    },
     aiFabricationBlocked: true,
     totalVerifiedFixtures: verifiedCount,
-    allFixturesTracedToSource: verifiedCount === allFixturesCache.length,
-    isDataUnavailable: isFixtureDataUnavailable && allFixturesCache.length === 0,
+    allFixturesTracedToSource: verifiedCount === weekFixtures.length,
+    isDataUnavailable: isFixtureDataUnavailable && weekFixtures.length === 0,
     primarySource: 'Official ESPN Scoreboard API',
     top7LeaguesSupported: Object.keys(TOP_7_VERIFIED_LEAGUES),
     leagueBreakdown: leagueCounts,
@@ -255,6 +345,7 @@ app.get('/api/standings/:leagueId', (req, res) => {
     .filter((t) => t.leagueId === leagueId)
     .sort((a, b) => a.leaguePosition - b.leaguePosition);
 
+  res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
   res.json({
     league: LEAGUES.find((l) => l.id === leagueId),
     standings: leagueTeams
@@ -822,14 +913,23 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    // Long-lived immutable caching for content-hashed Vite build assets
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), {
+        maxAge: '1y',
+        immutable: true
+      })
+    );
+    app.use(express.static(distPath, { maxAge: '1h' }));
     app.get('*', (req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`⚽ SoccerMatrix AI Football Intelligence server listening on http://0.0.0.0:${PORT}`);
+    console.log(`⚽ FootyMetrics Football Intelligence server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

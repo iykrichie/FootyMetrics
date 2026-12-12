@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { Fixture } from '../types';
-import { getFixtures } from '../data/mockDatabase';
 import { Bot, AlertTriangle, ShieldCheck, Sparkles, TrendingUp, ChevronRight, Crown, Lock } from 'lucide-react';
 
 interface AIReportsDigestProps {
@@ -22,30 +21,39 @@ export const AIReportsDigest: React.FC<AIReportsDigestProps> = ({
   } | null>(null);
 
   useEffect(() => {
-    fetch('/api/reports/digest')
+    const controller = new AbortController();
+    fetch('/api/reports/digest', { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
       })
       .then((data) => setDigest(data))
       .catch((err) => {
-        console.warn('Falling back to local report digest:', err);
-        const fixtures = getFixtures();
-        const sortedByConfidence = [...fixtures].sort((a, b) => b.metrics.confidenceScore - a.metrics.confidenceScore);
-        const highestConfidence = sortedByConfidence.slice(0, 3);
-        const potentialUpsets = fixtures.filter((f) => f.metrics.awayWinProb > 35 && f.awayTeam.leaguePosition > f.homeTeam.leaguePosition);
-        const mostBalanced = [...fixtures].sort((a, b) => Math.abs(a.metrics.homeWinProb - a.metrics.awayWinProb) - Math.abs(b.metrics.homeWinProb - b.metrics.awayWinProb)).slice(0, 3);
-
+        if (err?.name === 'AbortError') return;
+        console.warn('Unable to load verified AI report digest:', err);
         setDigest({
-          highestConfidenceFixtures: highestConfidence,
-          potentialUpsets,
-          mostBalancedFixtures: mostBalanced,
-          roundSummaryText: `Analytical models have evaluated ${fixtures.length} upcoming fixtures across the Top 5 European leagues. High-confidence picks demonstrate strong statistical dominance in rolling xG metrics and defensive clean sheet ratios.`
+          highestConfidenceFixtures: [],
+          potentialUpsets: [],
+          mostBalancedFixtures: [],
+          roundSummaryText: 'Verified fixture digest is currently unavailable. Under strict data integrity rules, no fixtures are fabricated or inferred.'
         });
       });
+    return () => controller.abort();
   }, []);
 
-  if (!digest) return null;
+  if (!digest) {
+    return (
+      <div className="p-8 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 animate-pulse space-y-4">
+        <div className="h-6 w-1/3 bg-slate-200 dark:bg-slate-800 rounded" />
+        <div className="h-4 w-2/3 bg-slate-200 dark:bg-slate-800 rounded" />
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+          <div className="h-32 bg-slate-100 dark:bg-slate-800/60 rounded-xl" />
+          <div className="h-32 bg-slate-100 dark:bg-slate-800/60 rounded-xl" />
+          <div className="h-32 bg-slate-100 dark:bg-slate-800/60 rounded-xl" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

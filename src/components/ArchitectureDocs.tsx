@@ -1,6 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { SystemJobLog } from '../types';
-import { Activity, Server, Database, Code, ShieldCheck, Terminal, Play, CheckCircle2, Layers } from 'lucide-react';
+import { Activity, Server, Code, Terminal, Play, Layers } from 'lucide-react';
+
+const API_ENDPOINTS = [
+  { path: '/api/health', method: 'GET', desc: 'System health, sync duration, cache count & Gemini status' },
+  { path: '/api/fixtures/verification-status', method: 'GET', desc: 'Strict verified-only integrity audit across Top 7 leagues' },
+  { path: '/api/leagues', method: 'GET', desc: 'Retrieve Top 7 European leagues metadata (cached 5m)' },
+  { path: '/api/fixtures?leagueId=epl&weekend=1', method: 'GET', desc: 'Retrieve verified fixtures & Dixon-Coles probabilities (Brotli/Gzip)' },
+  { path: '/api/teams?leagueId=epl', method: 'GET', desc: 'Lazy-loaded team ratings directory for standings & comparison' },
+  { path: '/api/compare?team1=ars&team2=rma', method: 'GET', desc: 'Simulate cross-league head-to-head comparison' },
+  { path: '/api/model/metrics', method: 'GET', desc: 'Retrieve ML model backtesting & calibration metrics' }
+] as const;
 
 export const ArchitectureDocs: React.FC = () => {
   const [jobLogs, setJobLogs] = useState<SystemJobLog[]>([]);
@@ -8,17 +18,23 @@ export const ArchitectureDocs: React.FC = () => {
   const [testingEndpoint, setTestingEndpoint] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/jobs/status')
+    const controller = new AbortController();
+    fetch('/api/jobs/status', { signal: controller.signal })
       .then((res) => res.json())
-      .then((data) => setJobLogs(data))
-      .catch((err) => console.error(err));
+      .then((data) => {
+        if (Array.isArray(data)) setJobLogs(data);
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') console.error(err);
+      });
+    return () => controller.abort();
   }, []);
 
-  const handleTestEndpoint = (endpoint: string) => {
+  const handleTestEndpoint = (endpoint: string, method: string) => {
     setTestingEndpoint(endpoint);
     setApiResponse(null);
 
-    fetch(endpoint, { method: endpoint.includes('analyze') ? 'POST' : 'GET' })
+    fetch(endpoint, { method })
       .then((res) => res.json())
       .then((data) => {
         setApiResponse(JSON.stringify(data, null, 2));
@@ -39,8 +55,8 @@ export const ArchitectureDocs: React.FC = () => {
             <Server className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
           </div>
           <div>
-            <h2 className="text-xl font-heading font-extrabold tracking-tight text-slate-900 dark:text-white">System Architecture & Technical Reference</h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">Production-Grade Infrastructure, REST API, Database ER, & CI/CD Pipelines</p>
+            <h2 className="text-xl font-heading font-extrabold tracking-tight text-slate-900 dark:text-white">FootyMetrics System Architecture & Technical Reference</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">High-Performance Parallel Verified Ingestion, Dixon-Coles Math Engine, Gated Gemini AI, & Code-Split React 19 SPA</p>
           </div>
         </div>
       </div>
@@ -56,18 +72,18 @@ export const ArchitectureDocs: React.FC = () => {
           <div className="min-w-[680px] space-y-4 text-slate-300">
             <div className="flex items-center justify-between gap-4">
               <div className="p-3 bg-slate-800 rounded-lg border border-slate-700 text-center flex-1">
-                <span className="text-emerald-400 font-bold block mb-1">1. Data Provider</span>
-                <span className="text-[11px] text-slate-400">Fixtures, H2H, xG API Ingestion</span>
+                <span className="text-emerald-400 font-bold block mb-1">1. Parallel ESPN Fetcher</span>
+                <span className="text-[11px] text-slate-400">7 Leagues Concurrent Promise.allSettled + Strict Validation</span>
               </div>
               <span className="text-slate-500">➔</span>
               <div className="p-3 bg-slate-800 rounded-lg border border-slate-700 text-center flex-1">
-                <span className="text-blue-400 font-bold block mb-1">2. Celery + Redis Jobs</span>
-                <span className="text-[11px] text-slate-400">Scheduled Data Refresh & Normalization</span>
+                <span className="text-blue-400 font-bold block mb-1">2. Verified TTL Cache</span>
+                <span className="text-[11px] text-slate-400">In-Flight Deduplication + Auto-Refresh Loop (Zero Fallback Fakes)</span>
               </div>
               <span className="text-slate-500">➔</span>
               <div className="p-3 bg-slate-800 rounded-lg border border-slate-700 text-center flex-1">
-                <span className="text-purple-400 font-bold block mb-1">3. Postgres Storage</span>
-                <span className="text-[11px] text-slate-400">Historical Fixtures & Team Stats</span>
+                <span className="text-purple-400 font-bold block mb-1">3. O(1) Dixon-Coles Engine</span>
+                <span className="text-[11px] text-slate-400">Factorial LUT Bivariate Poisson + Scoreline Matrix</span>
               </div>
             </div>
 
@@ -75,18 +91,18 @@ export const ArchitectureDocs: React.FC = () => {
 
             <div className="flex items-center justify-between gap-4">
               <div className="p-3 bg-slate-800 rounded-lg border border-slate-700 text-center flex-1">
-                <span className="text-amber-400 font-bold block mb-1">4. Dixon-Coles ML Model</span>
-                <span className="text-[11px] text-slate-400">Poisson & Monte Carlo Probability Engine</span>
+                <span className="text-amber-400 font-bold block mb-1">4. Express API + Brotli/Gzip</span>
+                <span className="text-[11px] text-slate-400">Node zlib Compression + Cache-Control SWR Headers</span>
               </div>
               <span className="text-slate-500">➔</span>
               <div className="p-3 bg-slate-800 rounded-lg border border-slate-700 text-center flex-1">
-                <span className="text-teal-400 font-bold block mb-1">5. Gemini 3.6 Flash Server</span>
-                <span className="text-[11px] text-slate-400">Tactical AI Match Report Generation</span>
+                <span className="text-teal-400 font-bold block mb-1">5. Gated Gemini Proxy</span>
+                <span className="text-[11px] text-slate-400">Verified-ID Gate (404 on Unknown ID) + Report Cache</span>
               </div>
               <span className="text-slate-500">➔</span>
               <div className="p-3 bg-slate-800 rounded-lg border border-slate-700 text-center flex-1">
-                <span className="text-emerald-400 font-bold block mb-1">6. React + Tailwind SPA</span>
-                <span className="text-[11px] text-slate-400">Live Interactive Dashboard</span>
+                <span className="text-emerald-400 font-bold block mb-1">6. Code-Split React 19 SPA</span>
+                <span className="text-[11px] text-slate-400">Lazy Routes/Modals + Vendor Chunks + Deferred Search</span>
               </div>
             </div>
           </div>
@@ -102,16 +118,9 @@ export const ArchitectureDocs: React.FC = () => {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-2">
-            {[
-              { path: '/api/health', method: 'GET', desc: 'System health & Gemini configuration status' },
-              { path: '/api/leagues', method: 'GET', desc: 'Retrieve Top 5 leagues list' },
-              { path: '/api/fixtures?leagueId=epl&weekend=1', method: 'GET', desc: 'Retrieve filtered fixtures & ML probabilities' },
-              { path: '/api/compare?team1=ars&team2=rma', method: 'GET', desc: 'Simulate cross-league team comparison' },
-              { path: '/api/analyze/fix_epl_w1_1', method: 'POST', desc: 'Trigger Gemini server-side AI match report' },
-              { path: '/api/model/metrics', method: 'GET', desc: 'Retrieve ML model backtesting & calibration metrics' }
-            ].map((endpoint, i) => (
+            {API_ENDPOINTS.map((endpoint) => (
               <div
-                key={i}
+                key={endpoint.path}
                 className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs gap-3"
               >
                 <div>
@@ -125,7 +134,7 @@ export const ArchitectureDocs: React.FC = () => {
                 </div>
 
                 <button
-                  onClick={() => handleTestEndpoint(endpoint.path)}
+                  onClick={() => handleTestEndpoint(endpoint.path, endpoint.method)}
                   disabled={testingEndpoint === endpoint.path}
                   className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px] flex items-center gap-1 shrink-0"
                 >
@@ -156,7 +165,7 @@ export const ArchitectureDocs: React.FC = () => {
       <div className="p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
         <h3 className="text-xs uppercase font-extrabold tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-2">
           <Activity className="w-4 h-4 text-emerald-600" />
-          <span>Scheduled Celery & Redis Background Job Monitors</span>
+          <span>Verified Ingestion & Inference Pipeline Telemetry</span>
         </h3>
 
         <div className="overflow-x-auto">
@@ -193,51 +202,46 @@ export const ArchitectureDocs: React.FC = () => {
       <div className="p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
         <h3 className="text-xs uppercase font-extrabold tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-2">
           <Terminal className="w-4 h-4 text-emerald-600" />
-          <span>Docker Compose & CI/CD Deployment Blueprint</span>
+          <span>Docker Compose & Production Deployment Blueprint</span>
         </h3>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
           <div className="p-4 bg-slate-900 text-slate-200 rounded-xl border border-slate-800 overflow-x-auto">
             <span className="text-emerald-400 font-bold block mb-2"># docker-compose.yml</span>
-            <pre className="text-[11px] leading-relaxed text-slate-300">{`version: '3.8'
-services:
-  web:
-    build: .
+            <pre className="text-[11px] leading-relaxed text-slate-300">{`services:
+  footymetrics-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: footymetrics_app
     ports:
       - "3000:3000"
+    env_file:
+      - .env
     environment:
       - NODE_ENV=production
-      - GEMINI_API_KEY=\${GEMINI_API_KEY}
-    depends_on:
-      - redis
-      - db
-  redis:
-    image: redis:7-alpine
-  db:
-    image: postgres:15-alpine
-    environment:
-      POSTGRES_DB: soccermatrix
-      POSTGRES_PASSWORD: secretpassword`}</pre>
+      - PORT=3000
+    restart: unless-stopped`}</pre>
           </div>
 
           <div className="p-4 bg-slate-900 text-slate-200 rounded-xl border border-slate-800 overflow-x-auto">
             <span className="text-blue-400 font-bold block mb-2"># .github/workflows/deploy.yml</span>
-            <pre className="text-[11px] leading-relaxed text-slate-300">{`name: SoccerMatrix AI CI/CD
+            <pre className="text-[11px] leading-relaxed text-slate-300">{`name: FootyMetrics CI/CD
 on:
   push:
     branches: [ main ]
 jobs:
-  test-and-deploy:
+  build-and-deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - name: Install & Run Tests
+      - uses: actions/checkout@v4
+      - name: Install, Lint & Build
         run: |
           npm ci
           npm run lint
           npm run build
       - name: Deploy to Cloud Run
-        run: gcloud run deploy soccermatrix-ai`}</pre>
+        run: gcloud run deploy footymetrics-app --source .`}</pre>
           </div>
         </div>
       </div>

@@ -213,13 +213,13 @@ curl -s http://localhost:3000/api/fixtures/verification-status
 }
 ```
 
-#### 3. Match Slate Query Test
-Query upcoming verified match fixtures:
+#### 3. Active Matchweek Query Test (Monday–Sunday)
+Query verified match fixtures strictly within the active 7-day Monday–Sunday matchweek:
 ```bash
-curl -s "http://localhost:3000/api/fixtures?weekend=3"
+curl -s "http://localhost:3000/api/fixtures"
 ```
 **Validation:**
-- Returns an array of real match fixtures with probabilities, xG calculations, and a complete `verification` metadata block (including `sourceEventId`, `sourceUrl`, and `verifiedAt`).
+- Returns an array of real match fixtures strictly spanning Monday through Sunday of the active week, each with Dixon-Coles probabilities, xG projections, and a complete `verification` metadata block (`sourceEventId`, `sourceUrl`, `verifiedAt`).
 
 #### 4. Anti-Hallucination Rejection Test
 Verify that the server strictly rejects analysis requests for fake or unverified fixtures:
@@ -237,10 +237,33 @@ curl -s -X POST http://localhost:3000/api/analyze/fake-fixture-id-99999
 #### 5. Real Match Tactical Report Test
 Trigger an analysis on any verified fixture (e.g. using an ID returned from test #3):
 ```bash
-curl -s -X POST http://localhost:3000/api/analyze/verified_ligaportugal_401885423
+curl -s -X POST http://localhost:3000/api/analyze/<VERIFIED_FIXTURE_ID>
 ```
 **Validation:**
 - Returns tactical analysis, probabilistic risk assessments, key matchups, and verification badges.
+
+#### 6. Compression, Caching & Parallel Sync Speed Test
+Verify that native Node `zlib` Brotli/Gzip compression, `Cache-Control` SWR headers, and parallel sync metrics are active:
+```bash
+# Check response headers for Content-Encoding and Cache-Control
+curl -sI -H "Accept-Encoding: br, gzip" http://localhost:3000/api/fixtures | grep -iE "content-encoding|cache-control|vary"
+
+# Check sync latency (lastSyncDurationMs) & cached fixture count
+curl -s http://localhost:3000/api/health
+```
+**Validation:**
+- `Content-Encoding: br` (or `gzip`) and `Cache-Control: public, max-age=60, stale-while-revalidate=120` are present on `/api/fixtures`.
+- `/api/health` reports `lastSyncDurationMs` and `cachedFixturesCount`.
+
+#### 7. Lazy-Loaded Team Directory Endpoint Test
+Verify that the Standings and Team Comparison tabs fetch team ratings dynamically without bloating the initial JS bundle:
+```bash
+curl -s "http://localhost:3000/api/teams?leagueId=epl" | head -c 300
+```
+**Validation:**
+- Returns compressed JSON array of Premier League team baseline ratings with `Cache-Control: public, max-age=300, stale-while-revalidate=600`.
+
+> 📘 For full system flow diagrams and architectural design details, see **[ARCHITECTURE.md](./ARCHITECTURE.md)**.
 
 ---
 

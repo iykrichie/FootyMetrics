@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AIMatchAnalysisReport, Fixture } from '../types';
-import { LEAGUES } from '../data/mockDatabase';
+import { LEAGUE_MAP } from '../data/leaguesConfig';
 import { TeamLogo } from './TeamLogo';
 import {
   X,
@@ -55,15 +55,23 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
   const [reportError, setReportError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!fixture) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [fixture, onClose]);
+
+  useEffect(() => {
     if (!fixture || !isRegisteredUser) return;
 
-    // Reset report state
+    const controller = new AbortController();
     setReport(null);
     setReportError(null);
 
-    // Fetch AI report from server only if registered
     setIsLoadingReport(true);
-    fetch(`/api/analyze/${fixture.id}`, { method: 'POST' })
+    fetch(`/api/analyze/${fixture.id}`, { method: 'POST', signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error('Failed to generate AI report');
         return res.json();
@@ -73,15 +81,18 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
         setIsLoadingReport(false);
       })
       .catch((err) => {
+        if (err?.name === 'AbortError') return;
         console.error(err);
         setReportError('Unable to generate AI report. Please try refreshing.');
         setIsLoadingReport(false);
       });
+
+    return () => controller.abort();
   }, [fixture, isRegisteredUser]);
 
   if (!fixture) return null;
 
-  const league = LEAGUES.find((l) => l.id === fixture.leagueId);
+  const league = LEAGUE_MAP[fixture.leagueId];
   const { metrics, homeTeam, awayTeam, h2h } = fixture;
 
   // Radar Data for Recharts
@@ -95,55 +106,72 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
-        
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${homeTeam.name} vs ${awayTeam.name} match analysis`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+    >
+      <div className="bg-white dark:bg-[#111827] w-full max-w-4xl rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh]">
+
+        {/* Mobile Drag Handle Indicator */}
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-white dark:bg-[#111827]">
+          <span className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
+        </div>
+
         {/* Modal Top Banner Header */}
-        <div className="px-6 py-4 bg-white dark:bg-slate-900 text-slate-900 dark:text-white flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
-          <div className="flex items-center gap-3">
-            <span className="text-2xl">{league?.flag}</span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="font-heading font-bold text-lg leading-tight text-slate-900 dark:text-white">
-                  {homeTeam.name} vs {awayTeam.name}
-                </h2>
-                <span className="px-2 py-0.5 text-[10px] uppercase tracking-wider font-extrabold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/50 rounded-full">
-                  {league?.name}
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-white dark:bg-[#111827] text-slate-900 dark:text-white flex items-start sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <span aria-hidden="true" className="text-xl sm:text-2xl shrink-0 mt-0.5 sm:mt-0">{league?.flag}</span>
+            <div className="min-w-0">
+              <h2 className="font-heading font-bold text-base sm:text-lg leading-snug text-slate-900 dark:text-white truncate">
+                {homeTeam.name} vs {awayTeam.name}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                <span className="font-medium text-emerald-700 dark:text-emerald-400">{league?.name}</span>
+                <span aria-hidden="true"> · </span>
+                <span className="font-num font-medium text-slate-700 dark:text-slate-200">
+                  {new Date(fixture.kickoffDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })} · {fixture.kickoffTime}
                 </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                {fixture.venue} • <span className="font-semibold text-slate-700 dark:text-slate-200">{new Date(fixture.kickoffDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} @ {fixture.kickoffTime}</span> • Referee: {fixture.referee}
+                <span aria-hidden="true" className="hidden sm:inline"> · </span>
+                <span className="hidden sm:inline">{fixture.venue}</span>
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            aria-label="Close match analysis"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Navigation Tabs */}
-        <div className="px-6 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <div className="px-4 sm:px-6 bg-slate-50/90 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1 overflow-x-auto no-scrollbar">
           {[
-            { id: 'ml-metrics', label: 'ML Probabilities & xG', icon: BarChart3 },
-            { id: 'markets-picks', label: '🎯 Markets (1, X, 2, 1X, GG, O/U) & Best Bet', icon: Sparkles },
-            { id: 'influencing-factors', label: 'Influencing Factors & 6-Mo Baseline', icon: TrendingUp },
-            { id: 'ai-report', label: isRegisteredUser ? 'Explainable AI Report' : 'Explainable AI Report 🔒 (VIP)', icon: Bot },
-            { id: 'h2h', label: 'Head-to-Head & Form', icon: History },
-            { id: 'radar', label: 'Team Metrics Radar', icon: Activity }
+            { id: 'ml-metrics', label: 'Probabilities & xG', icon: BarChart3 },
+            { id: 'markets-picks', label: 'Markets & Picks', icon: Sparkles },
+            { id: 'influencing-factors', label: 'Match Factors', icon: TrendingUp },
+            { id: 'ai-report', label: isRegisteredUser ? 'AI Report' : 'AI Report (VIP)', icon: Bot },
+            { id: 'h2h', label: 'Head-to-Head', icon: History },
+            { id: 'radar', label: 'Team Radar', icon: Activity }
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`py-3 px-4 text-xs font-semibold border-b-2 flex items-center gap-2 transition-all whitespace-nowrap ${
+                className={`py-3 px-3.5 min-h-[44px] text-xs font-medium border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                   isActive
-                    ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-slate-900 shadow-sm'
+                    ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400 font-semibold'
                     : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -492,8 +520,8 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
                       <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                         Multi-Month Telemetry
                       </span>
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-purple-500/20 text-purple-400 border border-purple-500/30">
-                        Horizon: Week +{fixture.weekendNumber}
+                      <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-slate-800 text-slate-200 border border-slate-700">
+                        Matchweek: Mon – Sun
                       </span>
                     </div>
                     <h3 className="text-base font-bold text-white">6-Month Historical Trend Baseline</h3>

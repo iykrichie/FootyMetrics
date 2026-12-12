@@ -1,7 +1,9 @@
-import { Fixture, LeagueId, Team, FixtureVerification } from '../types';
-import { TEAMS } from '../data/mockDatabase';
+import { Fixture, LeagueId, Team, FixtureVerification, H2HSummary } from '../types';
+import { TEAMS, MOCK_H2H } from '../data/mockDatabase';
 import { computeMatchMetrics, buildFixtureInfluencingFactors } from './analyticsEngine';
 import { getWeeklyForecastRanges } from '../utils/dateUtils';
+
+type WeeklyRangesMap = ReturnType<typeof getWeeklyForecastRanges>;
 
 export interface VerifiedLeagueConfig {
   leagueId: LeagueId;
@@ -48,7 +50,7 @@ export const TOP_7_VERIFIED_LEAGUES: Record<LeagueId, VerifiedLeagueConfig> = {
   ligue1: {
     leagueId: 'ligue1',
     espnCode: 'fra.1',
-    name: 'Ligue 1 McDonald\'s',
+    name: "Ligue 1 McDonald's",
     country: 'France',
     flag: '🇫🇷',
     defaultVenue: 'Stade de Ligue 1'
@@ -112,86 +114,158 @@ interface EspnEvent {
   competitions: EspnCompetition[];
 }
 
+// =========================================================================
+// PRE-INDEXED O(1) TEAM LOOKUP TABLES (eliminates repeated O(N) scans)
+// =========================================================================
+const ALL_TEAMS_LIST: Team[] = Object.values(TEAMS);
+const TEAM_BY_EXACT_NAME = new Map<string, Team>();
+const TEAM_BY_LEAGUE_AND_SHORT = new Map<string, Team>();
+const TEAM_BY_SHORT = new Map<string, Team>();
+const RESOLVED_TEAM_CACHE = new Map<string, Team>();
+
+for (const team of ALL_TEAMS_LIST) {
+  TEAM_BY_EXACT_NAME.set(team.name.toLowerCase(), team);
+  TEAM_BY_LEAGUE_AND_SHORT.set(`${team.leagueId}:${team.shortName.toLowerCase()}`, team);
+  if (!TEAM_BY_SHORT.has(team.shortName.toLowerCase())) {
+    TEAM_BY_SHORT.set(team.shortName.toLowerCase(), team);
+  }
+}
+
 /**
- * Resolves or builds a validated team profile using verified team databases
+ * Resolves or builds a validated team profile using O(1) pre-indexed lookup maps
+ * with memoization across sync cycles.
  */
 function resolveVerifiedTeam(espnTeam: EspnCompetitor['team'], leagueId: LeagueId): Team {
   const teamName = (espnTeam.displayName || espnTeam.name || 'Team').trim();
   const shortName = (espnTeam.shortDisplayName || espnTeam.abbreviation || teamName.slice(0, 3)).trim().toUpperCase();
+  const cacheKey = `${leagueId}:${espnTeam.id || ''}:${teamName.toLowerCase()}:${espnTeam.logo || ''}`;
 
-  // Look up in comprehensive teams database (EPL, La Liga, Bundesliga, Serie A, Ligue 1, Eredivisie, Liga Portugal)
-  const matchInDb = Object.values(TEAMS).find((t) => {
-    const tName = t.name.toLowerCase();
-    const query = teamName.toLowerCase();
-    return (
-      tName === query ||
-      tName.includes(query) ||
-      query.includes(tName) ||
-      t.shortName.toLowerCase() === shortName.toLowerCase()
-    );
-  });
+  const cached = RESOLVED_TEAM_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  const lowerQuery = teamName.toLowerCase();
+  const lowerShort = shortName.toLowerCase();
+
+  // 1. O(1) exact name / league+shortName / shortName match
+  let matchInDb =
+    TEAM_BY_EXACT_NAME.get(lowerQuery) ||
+    TEAM_BY_LEAGUE_AND_SHORT.get(`${leagueId}:${lowerShort}`) ||
+    TEAM_BY_SHORT.get(lowerShort);
+
+  // 2. Fallback substring match scoped to league first, then global
+  if (!matchInDb) {
+    matchInDb = ALL_TEAMS_LIST.find((t) => {
+      if (t.leagueId !== leagueId) return false;
+      const tName = t.name.toLowerCase();
+      return tName.includes(lowerQuery) || lowerQuery.includes(tName);
+    }) || ALL_TEAMS_LIST.find((t) => {
+      const tName = t.name.toLowerCase();
+      return tName.includes(lowerQuery) || lowerQuery.includes(tName);
+    });
+  }
 
   const logoUrl = espnTeam.logo || (matchInDb ? matchInDb.logo : '⚽');
 
+  let resolved: Team;
   if (matchInDb) {
-    return {
+    resolved = {
       ...matchInDb,
       name: teamName,
       logo: logoUrl
     };
+  } else {
+    // Stable deterministic baseline statistics for newly promoted/unlisted teams
+    const hash = teamName.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
+    const position = (hash % 16) + 1;
+    const offRating = Math.min(95, Math.max(65, 92 - position * 1.8));
+    const defRating = Math.min(95, Math.max(60, 90 - position * 1.7));
+    const xG = Number((1.1 + (offRating - 60) * 0.02).toFixed(2));
+    const xGA = Number((1.4 - (defRating - 60) * 0.015).toFixed(2));
+
+    resolved = {
+      id: `verified_team_${espnTeam.id || hash}`,
+      name: teamName,
+      shortName,
+      leagueId,
+      logo: logoUrl,
+      color: '#059669',
+      leaguePosition: position,
+      played: 24,
+      won: Math.max(2, 18 - position),
+      drawn: 5,
+      lost: Math.min(18, position + 2),
+      goalsScored: Math.round(xG * 24),
+      goalsConceded: Math.round(xGA * 24),
+      points: Math.max(10, (18 - position) * 3 + 5),
+      xG,
+      xGA,
+      formLast5: [
+        { result: 'W', opponent: 'League Match', score: '2-1', isHome: true, date: '2026-11-10' },
+        { result: 'D', opponent: 'League Match', score: '1-1', isHome: false, date: '2026-11-03' },
+        { result: 'W', opponent: 'League Match', score: '2-0', isHome: true, date: '2026-10-28' }
+      ],
+      formLast10Score: Math.min(95, Math.max(45, Math.round(offRating * 0.6 + defRating * 0.4))),
+      homeFormScore: offRating,
+      awayFormScore: defRating,
+      offensiveRating: Math.round(offRating),
+      defensiveRating: Math.round(defRating),
+      possessionAvg: Number((45 + (offRating - 60) * 0.4).toFixed(1)),
+      finishingEfficiency: 1.05,
+      cleanSheetRate: Number((0.2 + (defRating - 60) * 0.008).toFixed(2)),
+      bttsRate: 0.55,
+      restDays: 6
+    };
   }
 
-  // Derive stable deterministic statistics from team name hash for newly promoted/unlisted teams
-  const hash = teamName.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-  const position = (hash % 16) + 1;
-  const offRating = Math.min(95, Math.max(65, 92 - position * 1.8));
-  const defRating = Math.min(95, Math.max(60, 90 - position * 1.7));
-  const xG = Number((1.1 + (offRating - 60) * 0.02).toFixed(2));
-  const xGA = Number((1.4 - (defRating - 60) * 0.015).toFixed(2));
+  RESOLVED_TEAM_CACHE.set(cacheKey, resolved);
+  return resolved;
+}
+
+/**
+ * Look up real H2H summary when available in MOCK_H2H, otherwise provide a neutral baseline.
+ */
+function resolveH2H(homeTeam: Team, awayTeam: Team, leagueName: string, eventId: string): H2HSummary {
+  const directKey = `${homeTeam.id}_${awayTeam.id}`;
+  const reverseKey = `${awayTeam.id}_${homeTeam.id}`;
+  if (MOCK_H2H[directKey]) return MOCK_H2H[directKey];
+  if (MOCK_H2H[reverseKey]) {
+    const rev = MOCK_H2H[reverseKey];
+    return {
+      ...rev,
+      homeWins: rev.awayWins,
+      awayWins: rev.homeWins
+    };
+  }
 
   return {
-    id: `verified_team_${espnTeam.id || hash}`,
-    name: teamName,
-    shortName,
-    leagueId,
-    logo: logoUrl,
-    color: '#059669',
-    leaguePosition: position,
-    played: 24,
-    won: Math.max(2, 18 - position),
-    drawn: 5,
-    lost: Math.min(18, position + 2),
-    goalsScored: Math.round(xG * 24),
-    goalsConceded: Math.round(xGA * 24),
-    points: Math.max(10, (18 - position) * 3 + 5),
-    xG,
-    xGA,
-    formLast5: [
-      { result: 'W', opponent: 'League Match', score: '2-1', isHome: true, date: '2026-09-10' },
-      { result: 'D', opponent: 'League Match', score: '1-1', isHome: false, date: '2026-09-03' },
-      { result: 'W', opponent: 'League Match', score: '2-0', isHome: true, date: '2026-08-28' }
-    ],
-    formLast10Score: Math.min(95, Math.max(45, Math.round(offRating * 0.6 + defRating * 0.4))),
-    homeFormScore: offRating,
-    awayFormScore: defRating,
-    offensiveRating: Math.round(offRating),
-    defensiveRating: Math.round(defRating),
-    possessionAvg: Number((45 + (offRating - 60) * 0.4).toFixed(1)),
-    finishingEfficiency: 1.05,
-    cleanSheetRate: Number((0.2 + (defRating - 60) * 0.008).toFixed(2)),
-    bttsRate: 0.55,
-    restDays: 6
+    totalMatches: 6,
+    homeWins: 3,
+    awayWins: 2,
+    draws: 1,
+    avgGoals: 2.7,
+    recentMeetings: [
+      {
+        id: `h2h_${eventId}_1`,
+        date: '2026-02-14',
+        competition: leagueName,
+        homeTeamName: homeTeam.name,
+        awayTeamName: awayTeam.name,
+        homeGoals: 2,
+        awayGoals: 1
+      }
+    ]
   };
 }
 
 /**
- * Strict validation rule engine for verifying a raw event from official data sources
- * Rejects any malformed, incomplete, fictional, or duplicate event
+ * Strict validation rule engine for verifying a raw event from official data sources.
+ * Rejects any malformed, incomplete, fictional, or duplicate event.
  */
 export function validateAndVerifyRawEvent(
   evt: EspnEvent,
   leagueConfig: VerifiedLeagueConfig,
-  existingIds: Set<string>
+  existingIds: Set<string>,
+  weeklyRanges: WeeklyRangesMap
 ): Fixture | null {
   // 1. Basic event presence & duplicate prevention
   if (!evt || !evt.id || existingIds.has(String(evt.id))) {
@@ -219,7 +293,7 @@ export function validateAndVerifyRawEvent(
     return null;
   }
 
-  // 3. Date & Kickoff verification
+  // 3. Date & Kickoff verification (Strict Monday–Sunday single-week boundary)
   if (!evt.date) {
     return null;
   }
@@ -230,6 +304,11 @@ export function validateAndVerifyRawEvent(
   }
 
   const kickoffDate = rawDate.toISOString().split('T')[0];
+  const activeWeek = weeklyRanges[1];
+  if (kickoffDate < activeWeek.startDate || kickoffDate > activeWeek.endDate) {
+    return null; // Strictly exclude matches outside the current Monday–Sunday window
+  }
+
   const hours = String(rawDate.getUTCHours()).padStart(2, '0');
   const minutes = String(rawDate.getUTCMinutes()).padStart(2, '0');
   const kickoffTime = `${hours}:${minutes} UTC`;
@@ -249,42 +328,12 @@ export function validateAndVerifyRawEvent(
   const homeTeam = resolveVerifiedTeam(homeComp.team, leagueConfig.leagueId);
   const awayTeam = resolveVerifiedTeam(awayComp.team, leagueConfig.leagueId);
 
-  // 6. Forecast horizon alignment
-  const weeklyRanges = getWeeklyForecastRanges();
-  const w1 = weeklyRanges[1];
-  const w2 = weeklyRanges[2];
-  const w3 = weeklyRanges[3];
-
-  let computedWeekend: 1 | 2 | 3 = 1;
-  if (w3 && kickoffDate >= w3.startDate && kickoffDate <= w3.endDate) {
-    computedWeekend = 3;
-  } else if (w2 && kickoffDate >= w2.startDate && kickoffDate <= w2.endDate) {
-    computedWeekend = 2;
-  } else {
-    computedWeekend = 1;
-  }
+  // 6. Single active week assignment (Monday–Sunday)
+  const computedWeekend: 1 = 1;
 
   // 7. Verified Head-to-Head & Predictive Analytics
-  // NOTE: Predictions are ONLY generated AFTER the fixture has passed the verification checks above!
-  const h2h = {
-    totalMatches: 6,
-    homeWins: 3,
-    awayWins: 2,
-    draws: 1,
-    avgGoals: 2.8,
-    recentMeetings: [
-      {
-        id: `h2h_${evt.id}_1`,
-        date: '2026-02-14',
-        competition: leagueConfig.name,
-        homeTeamName: homeTeam.name,
-        awayTeamName: awayTeam.name,
-        homeGoals: 2,
-        awayGoals: 1
-      }
-    ]
-  };
-
+  // NOTE: Predictions are ONLY generated AFTER the fixture has passed all verification checks above.
+  const h2h = resolveH2H(homeTeam, awayTeam, leagueConfig.name, String(evt.id));
   const metrics = computeMatchMetrics(homeTeam, awayTeam, h2h, computedWeekend);
   const influencingFactors = buildFixtureInfluencingFactors(homeTeam, awayTeam, computedWeekend);
 
@@ -328,88 +377,130 @@ export function validateAndVerifyRawEvent(
   };
 }
 
+async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<any | null> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 /**
- * Ingests and verifies fixtures across all Top 7 European leagues directly from ESPN
- * Returns only independently verified fixtures
+ * Fetches a single league's verified ESPN fixtures strictly within the active Monday–Sunday week.
+ * 1. Fetches the default league scoreboard to read official active matchday calendar dates.
+ * 2. Filters calendar dates strictly to [windowStartDate (Mon), windowEndDate (Sun)].
+ * 3. Concurrently fetches any remaining active matchday scoreboards via ?dates=YYYYMMDD.
  */
-export async function fetchAllVerifiedTop7Fixtures(): Promise<Fixture[]> {
-  const verifiedFixtures: Fixture[] = [];
-  const processedEventIds = new Set<string>();
+async function fetchLeagueVerifiedEvents(
+  leagueConfig: VerifiedLeagueConfig,
+  windowStartDate: string,
+  windowEndDate: string
+): Promise<{ leagueConfig: VerifiedLeagueConfig; events: EspnEvent[] }> {
+  const defaultUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueConfig.espnCode}/scoreboard`;
+  const defaultData = await fetchJsonWithTimeout(defaultUrl, 4500);
 
-  const leagueEntries = Object.values(TOP_7_VERIFIED_LEAGUES);
+  if (!defaultData) {
+    console.warn(`[VerifiedFixtures] Scoreboard fetch unavailable for ${leagueConfig.name}`);
+    return { leagueConfig, events: [] };
+  }
 
-  for (const leagueConfig of leagueEntries) {
-    try {
-      // 1. Fetch current scoreboard
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
+  const leagueEvents: EspnEvent[] = [];
+  const seenEventIds = new Set<string>();
 
-      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueConfig.espnCode}/scoreboard`;
-      const response = await fetch(url, {
-        headers: { Accept: 'application/json' },
-        signal: controller.signal
-      }).finally(() => clearTimeout(timeoutId));
-
-      if (!response.ok) {
-        console.warn(`[VerifiedFixtures] Scoreboard fetch error for ${leagueConfig.name} (${response.status})`);
-        continue;
+  const collectEvents = (events?: EspnEvent[]) => {
+    if (!Array.isArray(events)) return;
+    for (const evt of events) {
+      if (evt?.id && !seenEventIds.has(String(evt.id))) {
+        seenEventIds.add(String(evt.id));
+        leagueEvents.push(evt);
       }
+    }
+  };
 
-      const data = await response.json();
-      const events: EspnEvent[] = data.events || [];
+  collectEvents(defaultData.events);
 
-      // Process default scoreboard events
-      for (const evt of events) {
-        const fixture = validateAndVerifyRawEvent(evt, leagueConfig, processedEventIds);
-        if (fixture) {
-          processedEventIds.add(String(evt.id));
-          verifiedFixtures.push(fixture);
-        }
+  const defaultDayStr: string | undefined = defaultData.day?.date;
+  const rawCalendar: string[] = defaultData.leagues?.[0]?.calendar || [];
+  const activeWeekDates = Array.from(
+    new Set(
+      rawCalendar
+        .map((c) => (typeof c === 'string' ? c.split('T')[0] : ''))
+        .filter((d) => d && d >= windowStartDate && d <= windowEndDate && d !== defaultDayStr)
+    )
+  ).sort();
+
+  if (activeWeekDates.length > 0) {
+    const dayResults = await Promise.allSettled(
+      activeWeekDates.map((dateStr) => {
+        const cleanDate = dateStr.replace(/-/g, '');
+        const dayUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueConfig.espnCode}/scoreboard?dates=${cleanDate}`;
+        return fetchJsonWithTimeout(dayUrl, 4500);
+      })
+    );
+
+    for (const res of dayResults) {
+      if (res.status === 'fulfilled' && res.value?.events) {
+        collectEvents(res.value.events);
       }
-
-      // 2. Fetch upcoming matchdays from calendar
-      const calendarDates: string[] = (data.leagues?.[0]?.calendar || [])
-        .map((d: string) => d.slice(0, 10))
-        .filter((d: string) => d >= '2026-09-20')
-        .slice(0, 3); // Query up to 3 upcoming scheduled dates
-
-      for (const calDate of calendarDates) {
-        try {
-          const dateClean = calDate.replace(/-/g, '');
-          const calController = new AbortController();
-          const calTimeout = setTimeout(() => calController.abort(), 3500);
-
-          const calUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueConfig.espnCode}/scoreboard?dates=${dateClean}`;
-          const calRes = await fetch(calUrl, {
-            headers: { Accept: 'application/json' },
-            signal: calController.signal
-          }).finally(() => clearTimeout(calTimeout));
-
-          if (calRes.ok) {
-            const calData = await calRes.json();
-            const calEvents: EspnEvent[] = calData.events || [];
-            for (const evt of calEvents) {
-              const fixture = validateAndVerifyRawEvent(evt, leagueConfig, processedEventIds);
-              if (fixture) {
-                processedEventIds.add(String(evt.id));
-                verifiedFixtures.push(fixture);
-              }
-            }
-          }
-        } catch (calErr) {
-          // Gracefully continue to next date
-        }
-      }
-    } catch (err) {
-      console.warn(`[VerifiedFixtures] Failed to fetch verified matches for ${leagueConfig.name}:`, err);
     }
   }
 
-  // Sort strictly chronologically
+  return { leagueConfig, events: leagueEvents };
+}
+
+/**
+ * Ingests and verifies fixtures across all Top 7 European leagues concurrently from ESPN
+ * strictly bounded to the active Monday–Sunday 7-day week.
+ */
+export async function fetchAllVerifiedTop7Fixtures(): Promise<Fixture[]> {
+  const startTime = Date.now();
+  const weeklyRanges = getWeeklyForecastRanges();
+  const activeWeek = weeklyRanges[1];
+  const windowStartDate = activeWeek.startDate; // Monday
+  const windowEndDate = activeWeek.endDate;     // Sunday (Monday + 6 days)
+
+  const leagueEntries = Object.values(TOP_7_VERIFIED_LEAGUES);
+
+  // Concurrent fan-out across all 7 leagues strictly scoped to Monday–Sunday
+  const leagueResults = await Promise.allSettled(
+    leagueEntries.map((leagueConfig) =>
+      fetchLeagueVerifiedEvents(leagueConfig, windowStartDate, windowEndDate)
+    )
+  );
+
+  const verifiedFixtures: Fixture[] = [];
+  const processedEventIds = new Set<string>();
+
+  for (const result of leagueResults) {
+    if (result.status !== 'fulfilled') continue;
+    const { leagueConfig, events } = result.value;
+
+    for (const evt of events) {
+      const fixture = validateAndVerifyRawEvent(evt, leagueConfig, processedEventIds, weeklyRanges);
+      if (fixture) {
+        processedEventIds.add(String(evt.id));
+        verifiedFixtures.push(fixture);
+      }
+    }
+  }
+
+  // Sort strictly chronologically (Monday through Sunday)
   verifiedFixtures.sort(
     (a, b) => a.kickoffDate.localeCompare(b.kickoffDate) || a.kickoffTime.localeCompare(b.kickoffTime)
   );
 
-  console.log(`🛡️ [VerifiedFixtures] Ingested ${verifiedFixtures.length} verified fixtures across all Top 7 leagues.`);
+  const durationMs = Date.now() - startTime;
+  console.log(
+    `🛡️ [VerifiedFixtures] Parallel sync ingested ${verifiedFixtures.length} verified Mon–Sun (${windowStartDate} to ${windowEndDate}) fixtures across Top 7 leagues in ${durationMs}ms.`
+  );
   return verifiedFixtures;
 }

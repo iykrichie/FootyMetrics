@@ -1,6 +1,6 @@
 import React from 'react';
 import { AdBannerSlot } from '../types';
-import { ExternalLink, Sparkles, ShieldCheck, Zap } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 
 interface VerticalAdBannerProps {
   leftSlot?: AdBannerSlot;
@@ -8,7 +8,7 @@ interface VerticalAdBannerProps {
   onAdClick?: (position: 'left' | 'right') => void;
 }
 
-export const VerticalAdBanner: React.FC<VerticalAdBannerProps> = ({ leftSlot, rightSlot, onAdClick }) => {
+export const VerticalAdBanner: React.FC<VerticalAdBannerProps> = React.memo(({ leftSlot, rightSlot, onAdClick }) => {
   const activeSlots = [
     { slot: leftSlot, pos: 'left' as const },
     { slot: rightSlot, pos: 'right' as const }
@@ -17,86 +17,49 @@ export const VerticalAdBanner: React.FC<VerticalAdBannerProps> = ({ leftSlot, ri
   if (activeSlots.length === 0) return null;
 
   return (
-    <aside className="w-56 xl:w-64 flex flex-col gap-4 hidden lg:flex shrink-0 select-none sticky top-20 self-start">
-      {activeSlots.map(({ slot, pos }, idx) => {
+    <aside className="hidden 2xl:flex w-60 flex-col gap-4 shrink-0 sticky top-20 self-start">
+      {activeSlots.map(({ slot, pos }) => {
         if (!slot) return null;
         return (
           <div
-            key={idx}
-            className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 dark:from-slate-900 dark:to-slate-950 border border-slate-800 dark:border-slate-800/80 rounded-2xl p-4 shadow-xl text-white font-sans overflow-hidden hover:border-emerald-500/40 transition-all duration-300 group"
+            key={pos}
+            className="bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-slate-800/90 rounded-xl p-4 space-y-3"
           >
-            {/* Top Glow & Badge */}
-            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-400 to-amber-400"></div>
-
-            {/* Sponsor disclosure */}
-            <div className="flex items-center justify-between mb-3 pt-1">
-              <span className="text-[9px] font-extrabold uppercase tracking-widest text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700/60">
-                SPONSORED AD
-              </span>
-              <span className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
-                <Zap className="w-3 h-3 text-emerald-400 fill-emerald-400" /> Live
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+              <span>Sponsored</span>
+              <span className="truncate max-w-[120px] font-medium text-slate-600 dark:text-slate-300">
+                {slot.sponsorName || 'Partner'}
               </span>
             </div>
 
-            {/* Offer Tag / Badge */}
-            <div className="mb-3">
-              <span className="inline-block bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 text-xs font-black px-2.5 py-1 rounded-lg shadow-sm tracking-tight">
-                {slot.badge || '🔥 SPECIAL OFFER'}
-              </span>
-            </div>
-
-            {/* Sponsor Graphic / Visual Banner */}
-            <div className="relative rounded-xl overflow-hidden bg-slate-800/90 mb-3 border border-slate-700/50 p-3 text-center">
-              <div className="text-3xl mb-1 group-hover:scale-110 transition-transform duration-300">
-                {pos === 'left' ? '🎰' : '🏆'}
-              </div>
-              <p className="text-[11px] font-bold text-slate-300 uppercase tracking-wide">
-                {slot.sponsorName || 'Official Partner'}
-              </p>
-            </div>
-
-            {/* Title & Subtitle */}
-            <div className="space-y-1.5 mb-4 text-left">
-              <h4 className="font-extrabold text-sm text-white leading-tight group-hover:text-emerald-400 transition-colors">
+            <div className="space-y-1">
+              <h4 className="font-heading font-bold text-sm text-slate-900 dark:text-white leading-snug">
                 {slot.title}
               </h4>
-              <p className="text-xs text-slate-300 leading-snug">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                 {slot.subtitle}
               </p>
             </div>
 
-            {/* Dynamic Feature Highlights */}
-            <div className="space-y-1 mb-4 text-[11px] text-slate-300 bg-slate-950/60 p-2.5 rounded-lg border border-slate-800">
-              <div className="flex items-center gap-1.5 text-emerald-400">
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span className="font-medium">100% Verified Partner</span>
-              </div>
-              <div className="flex items-center gap-1.5 text-amber-300">
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span className="font-medium">Instant Odds Boost Applied</span>
-              </div>
-            </div>
-
-            {/* Action Button */}
             <a
               href={slot.ctaUrl || '#'}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => onAdClick && onAdClick(pos)}
-              className="w-full py-2.5 px-3 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-extrabold text-xs rounded-xl shadow-md shadow-emerald-900/40 flex items-center justify-center gap-1.5 transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
+              className="w-full py-2 px-3 min-h-[38px] bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold text-xs rounded-lg flex items-center justify-center gap-1.5 transition-colors"
             >
-              <span>{slot.ctaText || 'Claim Bonus Now'}</span>
-              <ExternalLink className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>{slot.ctaText || 'Learn More'}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
             </a>
 
-            {/* Bottom Disclaimer */}
-            <p className="text-[9px] text-slate-400 text-center mt-3">
-              18+ T&Cs apply. Play responsibly.
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 text-center">
+              18+ T&amp;Cs apply.
             </p>
           </div>
         );
       })}
     </aside>
   );
-};
+});
 
+VerticalAdBanner.displayName = 'VerticalAdBanner';

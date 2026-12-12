@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { ModelPerformanceMetrics } from '../types';
-import { MOCK_MODEL_PERFORMANCE } from '../data/mockDatabase';
 import { Cpu, CheckCircle2, Award, Activity, BarChart2, ShieldCheck, RefreshCw } from 'lucide-react';
 import {
   BarChart,
@@ -15,10 +14,11 @@ import {
 } from 'recharts';
 
 export const MLModelLab: React.FC = () => {
-  const [metrics, setMetrics] = useState<ModelPerformanceMetrics>(MOCK_MODEL_PERFORMANCE);
+  const [metrics, setMetrics] = useState<ModelPerformanceMetrics | null>(null);
 
   useEffect(() => {
-    fetch('/api/model/metrics')
+    const controller = new AbortController();
+    fetch('/api/model/metrics', { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
@@ -29,9 +29,25 @@ export const MLModelLab: React.FC = () => {
         }
       })
       .catch((err) => {
-        console.warn('Falling back to local ML model metrics:', err);
+        if (err?.name === 'AbortError') return;
+        console.warn('Unable to fetch ML model metrics:', err);
       });
+    return () => controller.abort();
   }, []);
+
+  if (!metrics) {
+    return (
+      <div className="p-8 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 animate-pulse space-y-4">
+        <div className="h-6 w-1/3 bg-slate-200 dark:bg-slate-800 rounded" />
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="h-24 bg-slate-100 dark:bg-slate-800/60 rounded-xl" />
+          <div className="h-24 bg-slate-100 dark:bg-slate-800/60 rounded-xl" />
+          <div className="h-24 bg-slate-100 dark:bg-slate-800/60 rounded-xl" />
+          <div className="h-24 bg-slate-100 dark:bg-slate-800/60 rounded-xl" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
