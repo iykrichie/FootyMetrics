@@ -1,3 +1,10 @@
+/**
+ * FootyMetrics — Verified Football Analytics & Probabilistic Predictions
+ * Copyright (c) 2026 Ikechukwu Mbaliri (@iykrichie)
+ * Licensed under the Apache License, Version 2.0 (see LICENSE and NOTICE).
+ * SPDX-License-Identifier: Apache-2.0
+ * Original Repository: https://github.com/iykrichie/FootyMetrics
+ */
 import express from 'express';
 import path from 'path';
 import zlib from 'node:zlib';
@@ -22,8 +29,10 @@ const PORT = Number(process.env.PORT) || 3000;
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 
-// Zero-dependency Brotli / Gzip compression for /api/* JSON payloads (> 1 KB)
+// Zero-dependency Brotli / Gzip compression & copyright attribution headers for /api/*
 app.use('/api', (req, res, next) => {
+  res.setHeader('X-Copyright', 'Copyright (c) 2026 Ikechukwu Mbaliri (@iykrichie)');
+  res.setHeader('X-License', 'Apache-2.0; https://github.com/iykrichie/FootyMetrics');
   const acceptEncoding = String(req.headers['accept-encoding'] || '');
   const originalJson = res.json.bind(res);
 

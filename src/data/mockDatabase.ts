@@ -1,3 +1,11 @@
+/**
+ * FootyMetrics — Verified Football Analytics & Probabilistic Predictions
+ * Copyright (c) 2026 Ikechukwu Mbaliri (@iykrichie)
+ * Licensed under the Apache License, Version 2.0 (see LICENSE and NOTICE).
+ * SPDX-License-Identifier: Apache-2.0
+ * Original Repository: https://github.com/iykrichie/FootyMetrics
+ */
+
 import { buildFixtureInfluencingFactors, computeMatchMetrics } from '../services/analyticsEngine';
 import { Fixture, H2HSummary, League, ModelPerformanceMetrics, SystemJobLog, Team } from '../types';
 import { TEAMS as COMPREHENSIVE_TEAMS, getSafeTeam } from './teamsData';

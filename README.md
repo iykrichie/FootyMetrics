@@ -1,6 +1,10 @@
 # ⚽ FootyMetrics: Probabilistic Football Match Modelling
 
-FootyMetrics is a high-performance, full-stack probabilistic football (soccer) match prediction and tactical intelligence platform covering the **Top 7 European leagues**. Powered by a **Dixon-Coles bivariate Poisson model**, **Monte Carlo simulations**, **strict ESPN-verified fixtures**, and **Google Gemini Flash AI**, FootyMetrics delivers fast, verifiable match analysis with zero fabricated fixtures.
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-059669.svg)](./LICENSE)
+[![Copyright](https://img.shields.io/badge/Copyright-2026_Ikechukwu_Mbaliri_(@iykrichie)-0f172a.svg)](./COPYRIGHT.md)
+[![Attribution Required](https://img.shields.io/badge/Forks_&_Reuse-Attribution_Required-d97706.svg)](./NOTICE)
+
+FootyMetrics is a high-performance, full-stack probabilistic football (soccer) match prediction and tactical intelligence platform covering the **Top 7 European leagues**. Originally conceived, designed, and engineered by **Ikechukwu Mbaliri ([@iykrichie](https://github.com/iykrichie))**, FootyMetrics combines a **Dixon-Coles bivariate Poisson model**, **Monte Carlo simulations**, **strict ESPN-verified Monday–Sunday fixtures**, and **Google Gemini Flash AI** with zero fabricated fixtures.
 
 ---
 
@@ -70,6 +74,11 @@ flowchart LR
 │   ├── App.tsx                # Code-split SPA shell
 │   └── main.tsx               # Client entrypoint
 ├── server.ts                  # Express API, zlib compression, TTL sync, Vite middleware
+├── LICENSE                    # Official Apache License 2.0
+├── NOTICE                     # Legally binding Apache 2.0 attribution notice (§4(d))
+├── COPYRIGHT.md               # Design concept protection, brand rights & fork credit rules
+├── CONTRIBUTING.md            # Forking, attribution & pull request guidelines
+├── CITATION.cff               # GitHub-native repository citation metadata
 ├── ARCHITECTURE.md            # System architecture, Mermaid flow diagrams & perf matrix
 ├── LOCAL_SETUP.md             # Docker Desktop & native Node.js local run/test guide
 ├── DEPLOYMENT.md              # Docker, Nginx, PM2, and Cloud Run production guide
@@ -166,3 +175,28 @@ Navigate to `http://localhost:3000`.
 - 🐳 **[DEPLOYMENT.md](./DEPLOYMENT.md)** - Production hosting with **Docker**, **Nginx**, **Cloud Run**, and **PM2**.
 - 📊 **[MODEL_SPECIFICATION.md](./MODEL_SPECIFICATION.md)** - Mathematical documentation of the Dixon-Coles bivariate Poisson model & Monte Carlo engine.
 - 🏗️ **[BUILD_PLAN.md](./BUILD_PLAN.md)** & ⚡ **[BUILD_PLAN_LIGHT.md](./BUILD_PLAN_LIGHT.md)** - Full and minimalist rebuild blueprints.
+- ⚖️ **[COPYRIGHT.md](./COPYRIGHT.md)**, **[LICENSE](./LICENSE)**, **[NOTICE](./NOTICE)** & **[CONTRIBUTING.md](./CONTRIBUTING.md)** - Legal copyright protection, design concept rights, and fork attribution policy.
+
+---
+
+## ©️ Copyright, Design Concept & Mandatory Attribution
+
+**Copyright © 2026 Ikechukwu Mbaliri ([@iykrichie](https://github.com/iykrichie)). All rights reserved.**
+
+FootyMetrics — including its source code, original product concept, UI/UX design system, strict verified-fixture architecture, and technical documentation — is licensed under the **[Apache License 2.0](./LICENSE)** together with a legally binding **[NOTICE](./NOTICE)** file (Section 4(d)) and **[COPYRIGHT.md](./COPYRIGHT.md)** policy.
+
+### If You Fork, Reuse, or Deploy This Project, You MUST Give Credit
+
+Anyone forking, cloning, modifying, deploying, or building derivative works from this repository must:
+
+1. **Keep Legal Files Intact**: Preserve [`LICENSE`](./LICENSE), [`NOTICE`](./NOTICE), [`COPYRIGHT.md`](./COPYRIGHT.md), and all SPDX copyright headers in source files.
+2. **Credit the Original Author**: Clearly attribute **Ikechukwu Mbaliri (`@iykrichie`)** with a link to `https://github.com/iykrichie/FootyMetrics` in your repository's `README.md` **and** in the footer or About section of any deployed web app.
+3. **State Your Changes**: Prominently mark any modifications made to original files (Apache 2.0, §4(b)).
+4. **Respect Brand Rights**: Do not reuse the **FootyMetrics** or **VantageArk** brand names to imply official endorsement (Apache 2.0, §6).
+
+**Copy-paste attribution for your `README.md`:**
+```markdown
+Built upon [FootyMetrics](https://github.com/iykrichie/FootyMetrics), originally designed and engineered by **Ikechukwu Mbaliri ([@iykrichie](https://github.com/iykrichie))**, licensed under the Apache License 2.0.
+```
+
+For commercial white-label licensing or inquiries without attribution requirements, contact **Ikechukwu Mbaliri** via [vantageark.com.ng/#contact](https://vantageark.com.ng/#contact) or `mbaliri.ikechukwu@gmail.com`.

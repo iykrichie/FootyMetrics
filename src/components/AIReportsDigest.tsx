@@ -1,3 +1,11 @@
+/**
+ * FootyMetrics — Verified Football Analytics & Probabilistic Predictions
+ * Copyright (c) 2026 Ikechukwu Mbaliri (@iykrichie)
+ * Licensed under the Apache License, Version 2.0 (see LICENSE and NOTICE).
+ * SPDX-License-Identifier: Apache-2.0
+ * Original Repository: https://github.com/iykrichie/FootyMetrics
+ */
+
 import React, { useState, useEffect } from 'react';
 import { Fixture } from '../types';
 import { Bot, AlertTriangle, ShieldCheck, Sparkles, TrendingUp, ChevronRight, Crown, Lock } from 'lucide-react';

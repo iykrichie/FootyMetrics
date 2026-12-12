@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+title: "FootyMetrics: Verified Football Analytics & Probabilistic Predictions"
+message: "If you use, fork, or build upon this software, architecture, or design concept, please credit the original author as listed below."
+type: software
+authors:
+  - given-names: "Ikechukwu"
+    family-names: "Mbaliri"
+    alias: "iykrichie"
+    email: "mbaliri.ikechukwu@gmail.com"
+    website: "https://vantageark.com.ng"
+repository-code: "https://github.com/iykrichie/FootyMetrics"
+url: "https://github.com/iykrichie/FootyMetrics"
+license: Apache-2.0
+version: "1.0.0"
+date-released: "2026-12-12"
+keywords:
+  - football-analytics
+  - soccer-predictions
+  - dixon-coles
+  - poisson-model
+  - monte-carlo
+  - verified-fixtures
+  - react
+  - typescript

@@ -1,11 +1,26 @@
 {
-  "name": "react-example",
+  "name": "footymetrics",
+  "version": "1.0.0",
+  "description": "Verified football match analytics and Dixon-Coles probabilistic forecasting across the Top 7 European leagues.",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Ikechukwu Mbaliri (@iykrichie)",
+    "email": "mbaliri.ikechukwu@gmail.com",
+    "url": "https://vantageark.com.ng"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iykrichie/FootyMetrics.git"
+  },
+  "homepage": "https://github.com/iykrichie/FootyMetrics#readme",
+  "bugs": {
+    "url": "https://github.com/iykrichie/FootyMetrics/issues"
+  },
   "private": true,
-  "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --banner:js=\"/*! FootyMetrics | Copyright (c) 2026 Ikechukwu Mbaliri (@iykrichie) | Apache-2.0 (see LICENSE & NOTICE) | https://github.com/iykrichie/FootyMetrics */\" --outfile=dist/server.cjs",
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

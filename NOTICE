@@ -1,0 +1,36 @@
+FootyMetrics — Verified Football Analytics & Probabilistic Predictions
+Copyright 2026 Ikechukwu Mbaliri (@iykrichie)
+Official Repository: https://github.com/iykrichie/FootyMetrics
+Author Website: https://vantageark.com.ng
+Contact: mbaliri.ikechukwu@gmail.com
+
+================================================================================
+MANDATORY ATTRIBUTION NOTICE (Apache License 2.0, Section 4(d))
+================================================================================
+
+This software, its original product concept, system architecture, Dixon-Coles
+probabilistic analytics workflow, strict verified-fixtures-only pipeline, and
+user interface design system were created and originally authored by:
+
+    Ikechukwu Mbaliri (@iykrichie)
+    https://github.com/iykrichie/FootyMetrics
+
+Pursuant to Section 4(c) and Section 4(d) of the Apache License, Version 2.0,
+anyone who forks, copies, modifies, redistributes, hosts, or builds derivative
+works from this repository MUST:
+
+  1. Retain this NOTICE file intact in all copies and derivative distributions.
+  2. Retain all original copyright, trademark, and SPDX attribution headers in
+     source files and documentation.
+  3. Provide clear, visible credit to Ikechukwu Mbaliri (@iykrichie) with a
+     direct link to https://github.com/iykrichie/FootyMetrics in:
+       - The project README / documentation; AND
+       - Any public-facing UI footer, "About" section, or credits display of
+         deployed applications or derivative works.
+  4. Prominently state any changes made to modified files (Section 4(b)).
+
+TRADEMARK & BRAND RESERVATION (Section 6):
+The names "FootyMetrics", "VantageArk", and associated logos, visual branding,
+and product identity remain the exclusive property of Ikechukwu Mbaliri. Forks
+and derivative projects must not misrepresent themselves as official releases
+or endorsed distributions without explicit prior written permission.

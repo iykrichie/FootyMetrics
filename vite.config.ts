@@ -1,7 +1,17 @@
+/**
+ * FootyMetrics — Verified Football Analytics & Probabilistic Predictions
+ * Copyright (c) 2026 Ikechukwu Mbaliri (@iykrichie)
+ * Licensed under the Apache License, Version 2.0 (see LICENSE and NOTICE).
+ * SPDX-License-Identifier: Apache-2.0
+ * Original Repository: https://github.com/iykrichie/FootyMetrics
+ */
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import { defineConfig } from 'vite';
+
+const COPYRIGHT_BANNER =
+  '/*! FootyMetrics | Copyright (c) 2026 Ikechukwu Mbaliri (@iykrichie) | Apache-2.0 (see LICENSE & NOTICE) | https://github.com/iykrichie/FootyMetrics */';
 
 export default defineConfig(() => {
   return {
@@ -17,6 +27,7 @@ export default defineConfig(() => {
       sourcemap: false,
       rollupOptions: {
         output: {
+          banner: COPYRIGHT_BANNER,
           manualChunks(id) {
             if (id.includes('node_modules')) {
               if (id.includes('recharts') || id.includes('d3-')) {

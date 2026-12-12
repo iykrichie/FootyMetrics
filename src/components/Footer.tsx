@@ -1,3 +1,11 @@
+/**
+ * FootyMetrics — Verified Football Analytics & Probabilistic Predictions
+ * Copyright (c) 2026 Ikechukwu Mbaliri (@iykrichie)
+ * Licensed under the Apache License, Version 2.0 (see LICENSE and NOTICE).
+ * SPDX-License-Identifier: Apache-2.0
+ * Original Repository: https://github.com/iykrichie/FootyMetrics
+ */
+
 import React from 'react';
 import { ExternalLink, Shield } from 'lucide-react';
 
@@ -54,6 +62,23 @@ export const Footer: React.FC<FooterProps> = React.memo(({ onOpenDocs, onOpenAdm
               </>
             )}
             <a
+              href="https://github.com/iykrichie/FootyMetrics"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-medium transition-colors"
+            >
+              <span>GitHub</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+            <a
+              href="https://github.com/iykrichie/FootyMetrics/blob/main/COPYRIGHT.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-medium transition-colors"
+            >
+              Copyright &amp; Attribution
+            </a>
+            <a
               href="https://vantageark.com.ng/#contact"
               target="_blank"
               rel="noopener noreferrer"
@@ -65,9 +90,42 @@ export const Footer: React.FC<FooterProps> = React.memo(({ onOpenDocs, onOpenAdm
           </div>
         </div>
 
-        {/* Bottom Copyright & Admin Link */}
-        <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-          <p>© 2026 FootyMetrics · All rights reserved · Informational analytics only (18+)</p>
+        {/* Bottom Copyright, Original Concept Attribution & Admin Link */}
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="space-y-1">
+            <p className="text-slate-600 dark:text-slate-300">
+              © 2026 <strong className="font-semibold text-slate-800 dark:text-slate-100">FootyMetrics</strong> · Original Concept, Design &amp; Engineering by{' '}
+              <a
+                href="https://github.com/iykrichie"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+              >
+                Ikechukwu Mbaliri (@iykrichie)
+              </a>
+            </p>
+            <p>
+              Licensed under{' '}
+              <a
+                href="https://github.com/iykrichie/FootyMetrics/blob/main/LICENSE"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline decoration-slate-300 dark:decoration-slate-700 hover:text-slate-800 dark:hover:text-slate-200"
+              >
+                Apache-2.0
+              </a>{' '}
+              with mandatory{' '}
+              <a
+                href="https://github.com/iykrichie/FootyMetrics/blob/main/NOTICE"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline decoration-slate-300 dark:decoration-slate-700 hover:text-slate-800 dark:hover:text-slate-200"
+              >
+                NOTICE
+              </a>{' '}
+              attribution · Informational analytics only (18+)
+            </p>
+          </div>
 
           <a
             href="/admin_setup"
@@ -76,7 +134,7 @@ export const Footer: React.FC<FooterProps> = React.memo(({ onOpenDocs, onOpenAdm
               window.history.pushState({}, '', '/admin_setup');
               if (onOpenAdmin) onOpenAdmin();
             }}
-            className="text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white font-medium inline-flex items-center gap-1.5 transition-colors"
+            className="text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white font-medium inline-flex items-center gap-1.5 transition-colors shrink-0"
             title="Site Owner Admin Portal"
           >
             <Shield className="w-3.5 h-3.5" />

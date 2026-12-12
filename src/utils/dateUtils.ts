@@ -1,4 +1,12 @@
 /**
+ * FootyMetrics — Verified Football Analytics & Probabilistic Predictions
+ * Copyright (c) 2026 Ikechukwu Mbaliri (@iykrichie)
+ * Licensed under the Apache License, Version 2.0 (see LICENSE and NOTICE).
+ * SPDX-License-Identifier: Apache-2.0
+ * Original Repository: https://github.com/iykrichie/FootyMetrics
+ */
+
+/**
  * Date & Single-Week Matchday Utilities for FootyMetrics
  *
  * Strict Single-Week Monday–Sunday Window (7 Calendar Days):
