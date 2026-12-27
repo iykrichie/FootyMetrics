@@ -358,11 +358,12 @@ export interface PredictionHistoryRecord {
 
   // Prediction specification
   marketType: PredictionMarketType;
+  marketCode?: string; // Exact model market code e.g. '1', '2', 'X', '1X', '2X', 'Over 2.5', 'Under 2.5', 'GG', 'NG'
   marketLabel: string; // e.g. "1X2 Match Winner", "Over 2.5 Goals", "Both Teams to Score"
   selection: string; // e.g. "Arsenal Win", "Over 2.5", "Yes (Both Teams to Score)", "Arsenal or Draw (1X)"
   predictedProbability: number; // 0 - 100%
   fairOdds: number; // Model fair price e.g. 1.48
-  closingOdds: number; // Bookmaker / closing market price e.g. 1.70
+  closingOdds: number; // Market settlement odds e.g. 1.48
   confidenceLevel: 'Very High' | 'High' | 'Medium' | 'Low';
   stakeUnits: number; // e.g. 1.0
 
@@ -370,14 +371,23 @@ export interface PredictionHistoryRecord {
   actualHomeGoals?: number;
   actualAwayGoals?: number;
   actualScore?: string; // e.g. "3 - 1"
+  expectedGoals?: {
+    home: number;
+    away: number;
+  };
   status: PredictionOutcome;
   profitUnits: number; // +0.70 for 1.70 odds win on 1u stake, -1.00 for loss, 0 for void
   payoutUnits: number; // 1.70 for win, 0 for loss, 1.00 for void
 
-  // Analytical Post-Match Notes
+  // Analytical Post-Match Notes & Source Verification
   analysisNote: string;
   isModelPick: boolean;
   loggedAt: string;
+  verification?: {
+    source: string;
+    sourceEventId: string;
+    verifiedAt: string;
+  };
 }
 
 export interface PredictionPerformanceSummary {

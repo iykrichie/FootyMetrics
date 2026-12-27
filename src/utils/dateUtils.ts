@@ -49,60 +49,60 @@ export interface ActiveWeekRange {
 }
 
 function formatYMD(date: Date): string {
-  const y = date.getFullYear();
-  const mo = String(date.getMonth() + 1).padStart(2, '0');
-  const da = String(date.getDate()).padStart(2, '0');
+  const y = date.getUTCFullYear();
+  const mo = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const da = String(date.getUTCDate()).padStart(2, '0');
   return `${y}-${mo}-${da}`;
 }
 
 /**
- * Returns a YYYY-MM-DD string with day offset relative to baseDate
+ * Returns a YYYY-MM-DD UTC string with day offset relative to baseDate
  */
 export function getRelativeDateStr(offsetDays: number, baseDate?: Date): string {
   const d = baseDate ? new Date(baseDate) : new Date();
-  d.setDate(d.getDate() + offsetDays);
+  d.setUTCDate(d.getUTCDate() + offsetDays);
   return formatYMD(d);
 }
 
 /**
- * Parses a YYYY-MM-DD string into a safe local Date object
+ * Parses a YYYY-MM-DD string into a safe UTC midnight Date object
  */
 export function parseDateString(dateStr: string): Date {
   const [y, m, d] = dateStr.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
+  return new Date(Date.UTC(y, (m || 1) - 1, d || 1));
 }
 
 /**
- * Returns the Monday (00:00:00) of the active week.
- * If today is Sunday (day 0), returns the Monday 6 days prior.
+ * Returns the Monday (00:00:00 UTC) of the active week.
+ * If today (UTC) is Sunday (day 0), returns the Monday 6 days prior.
  */
 export function getMondayOfWeek(baseDate?: Date): Date {
   const d = baseDate ? new Date(baseDate) : new Date();
-  const dayOfWeek = d.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+  const dayOfWeek = d.getUTCDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
   const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-  d.setDate(d.getDate() + diffToMonday);
-  d.setHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + diffToMonday);
+  d.setUTCHours(0, 0, 0, 0);
   return d;
 }
 
 /**
- * Returns the Sunday (23:59:59.999) of the active week (Monday + 6 days).
+ * Returns the Sunday (23:59:59.999 UTC) of the active week (Monday + 6 days).
  */
 export function getSundayOfWeek(baseDate?: Date): Date {
   const mon = getMondayOfWeek(baseDate);
   const sun = new Date(mon);
-  sun.setDate(mon.getDate() + 6);
-  sun.setHours(23, 59, 59, 999);
+  sun.setUTCDate(mon.getUTCDate() + 6);
+  sun.setUTCHours(23, 59, 59, 999);
   return sun;
 }
 
 /**
- * Today's date string in YYYY-MM-DD
+ * Today's UTC date string in YYYY-MM-DD
  */
 export const SYSTEM_TODAY: string = getRelativeDateStr(0);
 
 /**
- * Formats a match kickoff date relative to the active Monday–Sunday week.
+ * Formats a match kickoff date relative to the active Monday–Sunday week (UTC).
  */
 export function formatRelativeDateLabel(dateStr: string, baseDate?: Date): {
   dayLabel: string;
@@ -128,7 +128,7 @@ export function formatRelativeDateLabel(dateStr: string, baseDate?: Date): {
   const diffTime = targetDate.getTime() - currentMonday.getTime();
   const offsetDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
 
-  const dayOfWeek = targetDate.getDay(); // 0 = Sun, 1 = Mon, ...
+  const dayOfWeek = targetDate.getUTCDay(); // 0 = Sun, 1 = Mon, ...
   const isMonday = dayOfWeek === 1;
   const isSunday = dayOfWeek === 0;
   const isWithinWeek = offsetDays >= 0 && offsetDays <= 6;
@@ -136,7 +136,8 @@ export function formatRelativeDateLabel(dateStr: string, baseDate?: Date): {
   const shortDate = targetDate.toLocaleDateString('en-US', {
     weekday: 'short',
     month: 'short',
-    day: 'numeric'
+    day: 'numeric',
+    timeZone: 'UTC'
   });
 
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -163,7 +164,7 @@ export function formatRelativeDateLabel(dateStr: string, baseDate?: Date): {
 }
 
 /**
- * Returns the exact 7 days of the active matchweek: Monday (0) through Sunday (6).
+ * Returns the exact 7 days of the active matchweek: Monday (0) through Sunday (6) in UTC.
  */
 export function getWeekDaysList(baseDate?: Date): DayForecastChip[] {
   const now = baseDate ? new Date(baseDate) : new Date();
@@ -183,9 +184,13 @@ export function getWeekDaysList(baseDate?: Date): DayForecastChip[] {
 
   return dayConfigs.map((cfg) => {
     const d = new Date(monday);
-    d.setDate(d.getDate() + cfg.offset);
+    d.setUTCDate(d.getUTCDate() + cfg.offset);
     const dateStr = formatYMD(d);
-    const formattedDate = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const formattedDate = d.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC'
+    });
     const isToday = dateStr === todayStr;
     const isTomorrow = dateStr === tomorrowStr;
 
@@ -216,19 +221,19 @@ export function getD7DaysList(_weekOffset: number = 0, baseDate?: Date): DayFore
 }
 
 /**
- * Returns the single active matchweek spanning strictly Monday through Sunday (7 days).
+ * Returns the single active matchweek spanning strictly Monday through Sunday (7 days, UTC).
  */
 export function getCurrentWeekRange(baseDate?: Date): ActiveWeekRange {
   const now = baseDate ? new Date(baseDate) : new Date();
   const mon = getMondayOfWeek(now);
   const sun = getSundayOfWeek(now);
 
-  const startShort = mon.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  const endShort = sun.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  const endWithYear = sun.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const startShort = mon.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const endShort = sun.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const endWithYear = sun.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
-  const startWithDay = mon.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-  const endWithDay = sun.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  const startWithDay = mon.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const endWithDay = sun.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
   const startDate = formatYMD(mon);
   const endDate = formatYMD(sun);

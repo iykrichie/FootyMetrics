@@ -7,13 +7,18 @@
  */
 
 import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
-import { Fixture, League, Team, SiteAdminSettings } from './types';
+import { Fixture, League, Team, SiteAdminSettings, PredictionPerformanceSummary } from './types';
 import { Header } from './components/Header';
 import { WorkspaceToolbar } from './components/WorkspaceToolbar';
 import { MatchPredictionsSummary } from './components/MatchPredictionsSummary';
 import { Footer } from './components/Footer';
 import { VerticalAdBanner } from './components/VerticalAdBanner';
 import { LEAGUES } from './data/leaguesConfig';
+import {
+  computePerformanceSummary,
+  getStoredPredictionHistory,
+  savePredictionHistoryToStorage
+} from './data/predictionHistoryData';
 import { getCurrentWeekRange } from './utils/dateUtils';
 import { ExternalLink, ShieldAlert } from 'lucide-react';
 
@@ -76,6 +81,17 @@ export default function App() {
 
   const [selectedFixtureForModal, setSelectedFixtureForModal] = useState<Fixture | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [auditedStats, setAuditedStats] = useState<{ strikeRate: number | null; sampleSize: number }>(() => {
+    const cached = getStoredPredictionHistory();
+    if (cached.records.length > 0) {
+      const summary = computePerformanceSummary(cached.records);
+      return {
+        strikeRate: summary.settledPredictions > 0 ? summary.strikeRate : null,
+        sampleSize: summary.settledPredictions
+      };
+    }
+    return { strikeRate: null, sampleSize: 0 };
+  });
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     const saved = localStorage.getItem('footymetrics_theme');
     if (saved === 'dark') return true;
@@ -194,14 +210,12 @@ export default function App() {
     return () => controller.abort();
   }, [checkVerificationStatus]);
 
-  // Load Fixtures strictly from verified football data pipeline (single week: Monday through Sunday)
+  // Load full active Monday–Sunday week for the selected league so every day-of-week count
+  // is immediately accurate and day selection filters instantaneously without wiping other days' counts.
   const loadFixtures = useCallback((signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (selectedLeagueId !== 'all') {
       params.set('leagueId', selectedLeagueId);
-    }
-    if (selectedHorizon && selectedHorizon !== 'all') {
-      params.set('horizon', selectedHorizon);
     }
     const queryString = params.toString();
     const url = queryString ? `/api/fixtures?${queryString}` : '/api/fixtures';
@@ -242,13 +256,50 @@ export default function App() {
         setFixtures([]);
         setIsLoadingFixtures(false);
       });
-  }, [selectedLeagueId, selectedHorizon]);
+  }, [selectedLeagueId]);
 
   useEffect(() => {
     const controller = new AbortController();
     loadFixtures(controller.signal);
     return () => controller.abort();
   }, [loadFixtures]);
+
+  // Background-hydrate live 90-day audited prediction stats so the Fixtures KPI strip reflects real verified results
+  const hydrateAuditedStats = useCallback((signal?: AbortSignal) => {
+    fetch('/api/predictions/history', { signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: any) => {
+        if (!data || data.error === 'HISTORY_DATA_UNAVAILABLE') return;
+        const records = Array.isArray(data.records) ? data.records : [];
+        if (records.length > 0) {
+          savePredictionHistoryToStorage({
+            records,
+            syncedAt: data.lastSyncTime || new Date().toISOString(),
+            windowStartDate: data.windowStartDate || null,
+            windowEndDate: data.windowEndDate || null
+          });
+        }
+        const summary: PredictionPerformanceSummary | null =
+          data.summary || (records.length > 0 ? computePerformanceSummary(records) : null);
+        if (summary && summary.settledPredictions > 0) {
+          setAuditedStats({
+            strikeRate: summary.strikeRate,
+            sampleSize: summary.settledPredictions
+          });
+        }
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          console.warn('Background audited history sync skipped:', err);
+        }
+      });
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    hydrateAuditedStats(controller.signal);
+    return () => controller.abort();
+  }, [hydrateAuditedStats]);
 
   // Trigger Data Refresh pipeline
   const handleRefreshData = useCallback(() => {
@@ -258,13 +309,21 @@ export default function App() {
       .then(() => {
         loadFixtures();
         checkVerificationStatus();
+        hydrateAuditedStats();
         setIsRefreshing(false);
       })
       .catch((err) => {
         console.error('Refresh error:', err);
         setIsRefreshing(false);
       });
-  }, [loadFixtures, checkVerificationStatus]);
+  }, [loadFixtures, checkVerificationStatus, hydrateAuditedStats]);
+
+  const handleHistorySummaryUpdated = useCallback((summary: PredictionPerformanceSummary) => {
+    setAuditedStats({
+      strikeRate: summary.settledPredictions > 0 ? summary.strikeRate : null,
+      sampleSize: summary.settledPredictions
+    });
+  }, []);
 
   const handleOpenDocsModal = useCallback((tab?: 'architecture' | 'local' | 'deployment' | 'model') => {
     setDocsInitialTab(tab || 'architecture');
@@ -390,6 +449,8 @@ export default function App() {
               onSelectHorizon={setSelectedHorizon}
               isDataUnavailable={isFixtureDataUnavailable}
               onRetrySync={handleRefreshData}
+              auditedStrikeRate={auditedStats.strikeRate}
+              auditedSampleSize={auditedStats.sampleSize}
             />
           )}
 
@@ -400,6 +461,7 @@ export default function App() {
                 <PredictionHistoryView
                   fixtures={fixtures}
                   leagues={leagues}
+                  onSummaryUpdated={handleHistorySummaryUpdated}
                 />
               )}
 

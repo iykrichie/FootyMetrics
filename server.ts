@@ -12,16 +12,15 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 
 import { LEAGUES, TEAMS, MOCK_MODEL_PERFORMANCE, MOCK_SYSTEM_JOBS } from './src/data/mockDatabase.ts';
-import { fetchAllVerifiedTop7Fixtures, TOP_7_VERIFIED_LEAGUES } from './src/services/verifiedFixtureService.ts';
+import {
+  fetchAllVerifiedTop7Fixtures,
+  fetchVerifiedCompletedHistory90Days,
+  TOP_7_VERIFIED_LEAGUES
+} from './src/services/verifiedFixtureService.ts';
 import { computeMatchMetrics } from './src/services/analyticsEngine.ts';
 import { AIMatchAnalysisReport, Fixture, League, PredictionHistoryRecord, Team } from './src/types.ts';
 import { getRelativeDateStr, getMondayOfWeek, parseDateString, getWeeklyForecastRanges } from './src/utils/dateUtils.ts';
-import { 
-  DEFAULT_PREDICTION_HISTORY, 
-  computePerformanceSummary, 
-  evaluatePredictionOutcome, 
-  calculateProfitUnits 
-} from './src/data/predictionHistoryData.ts';
+import { computePerformanceSummary } from './src/data/predictionHistoryData.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -74,7 +73,15 @@ let allFixturesCache: Fixture[] = [];
 let isFixtureDataUnavailable: boolean = false;
 let lastSyncError: string | null = null;
 const aiReportsCache: Record<string, AIMatchAnalysisReport> = {};
-let predictionHistoryCache: PredictionHistoryRecord[] = [...DEFAULT_PREDICTION_HISTORY];
+
+// Live 90-day verified completed-match history cache (Top 7 leagues, zero static/mock records)
+let predictionHistoryCache: PredictionHistoryRecord[] = [];
+let historyLastSyncedAt: string | null = null;
+let historyWindowStartDate: string | null = null;
+let historyWindowEndDate: string | null = null;
+let historyLastSyncDurationMs = 0;
+let isHistoryUnavailable = false;
+let historySyncError: string | null = null;
 
 // Site Owner Admin Settings & Caching/Cost Reduction Stats
 const adminSettings = {
@@ -177,7 +184,54 @@ function syncLiveFixtures(): Promise<void> {
 
 const initialSyncPromise = syncLiveFixtures();
 
-// Background TTL refresh loop (respects adminSettings.autoSyncEnabled & cacheTtlMinutes)
+// Background sync for live 90-day verified completed match history (Top 7 leagues)
+// Deduplicates overlapping requests and uses immutable per-day caching so refreshes stay fast.
+let activeHistorySyncPromise: Promise<void> | null = null;
+
+function syncVerifiedPredictionHistory(): Promise<void> {
+  if (activeHistorySyncPromise) {
+    return activeHistorySyncPromise;
+  }
+
+  activeHistorySyncPromise = (async () => {
+    const t0 = Date.now();
+    try {
+      const result = await fetchVerifiedCompletedHistory90Days(90);
+      historyLastSyncDurationMs = Date.now() - t0;
+      historyWindowStartDate = result.windowStartDate;
+      historyWindowEndDate = result.windowEndDate;
+
+      if (result.records.length > 0) {
+        predictionHistoryCache = result.records;
+        historyLastSyncedAt = new Date().toISOString();
+        isHistoryUnavailable = false;
+        historySyncError = null;
+      } else if (predictionHistoryCache.length === 0) {
+        isHistoryUnavailable = true;
+        historySyncError = 'No completed official matches returned from ESPN for the 90-day window.';
+      }
+    } catch (err: any) {
+      historyLastSyncDurationMs = Date.now() - t0;
+      console.error('❌ [Verified History Pipeline] Sync error:', err);
+      if (predictionHistoryCache.length === 0) {
+        isHistoryUnavailable = true;
+        historySyncError = err?.message || 'Unable to reach official ESPN completed-match feed.';
+      }
+    } finally {
+      activeHistorySyncPromise = null;
+    }
+  })();
+
+  return activeHistorySyncPromise;
+}
+
+// Warm 90-day verified history asynchronously right after initial active-week fixtures sync
+// so startup latency for the main Fixtures dashboard remains unaffected.
+const initialHistorySyncPromise = initialSyncPromise
+  .catch(() => {})
+  .then(() => syncVerifiedPredictionHistory());
+
+// Background TTL refresh loop for active weekly fixtures (respects adminSettings)
 setInterval(() => {
   if (!adminSettings.autoSyncEnabled || adminSettings.maintenanceMode) return;
   const ageMs = Date.now() - new Date(cacheStats.lastSyncTimestamp).getTime();
@@ -186,6 +240,12 @@ setInterval(() => {
     syncLiveFixtures().catch(() => {});
   }
 }, 60 * 1000).unref();
+
+// Incremental 5-minute background refresh for newly completed matches (only queries last 2 UTC days)
+setInterval(() => {
+  if (!adminSettings.autoSyncEnabled || adminSettings.maintenanceMode) return;
+  syncVerifiedPredictionHistory().catch(() => {});
+}, 5 * 60 * 1000).unref();
 
 // Helper to get Gemini client
 let aiClient: GoogleGenAI | null = null;
@@ -213,7 +273,9 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
     leaguesCount: LEAGUES.length,
     cachedFixturesCount: allFixturesCache.length,
+    cachedHistoryCount: predictionHistoryCache.length,
     lastSyncDurationMs,
+    historyLastSyncDurationMs,
     geminiConfigured: !!process.env.GEMINI_API_KEY
   });
 });
@@ -638,10 +700,35 @@ app.get('/api/jobs/status', (req, res) => {
   res.json(MOCK_SYSTEM_JOBS);
 });
 
-// --- WIN & LOSS PREDICTION HISTORY API ROUTES ---
+// --- LIVE 90-DAY VERIFIED PREDICTION HISTORY API ROUTES (TOP 7 LEAGUES) ---
 
-// Get all prediction history records and performance metrics
-app.get('/api/predictions/history', (req, res) => {
+// Get live verified 90-day prediction history records and audited performance metrics
+app.get('/api/predictions/history', async (req, res) => {
+  if (predictionHistoryCache.length === 0) {
+    try {
+      await (activeHistorySyncPromise || initialHistorySyncPromise || syncVerifiedPredictionHistory());
+    } catch (_) {}
+  }
+
+  if (isHistoryUnavailable && predictionHistoryCache.length === 0) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      error: 'HISTORY_DATA_UNAVAILABLE',
+      message: historySyncError || 'Verified completed match history is temporarily unavailable from ESPN.',
+      records: [],
+      totalCount: 0,
+      summary: computePerformanceSummary([]),
+      syncedAt: historyLastSyncedAt,
+      windowDays: 90,
+      windowStartDate: historyWindowStartDate,
+      windowEndDate: historyWindowEndDate,
+      source: 'Official ESPN Scoreboard API',
+      policy: 'LIVE_VERIFIED_COMPLETED_ONLY'
+    });
+  }
+
+  res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+
   const { leagueId, status, marketType } = req.query as {
     leagueId?: string;
     status?: string;
@@ -665,127 +752,50 @@ app.get('/api/predictions/history', (req, res) => {
   res.json({
     records: filtered,
     totalCount: filtered.length,
-    summary
+    summary,
+    syncedAt: historyLastSyncedAt,
+    windowDays: 90,
+    windowStartDate: historyWindowStartDate,
+    windowEndDate: historyWindowEndDate,
+    source: 'Official ESPN Scoreboard API',
+    policy: 'LIVE_VERIFIED_COMPLETED_ONLY'
   });
 });
 
-// Log a new prediction (settled or pending)
-app.post('/api/predictions/history', (req, res) => {
-  try {
-    const body = req.body;
-    if (!body || !body.matchName || !body.marketType || !body.selection) {
-      return res.status(400).json({ error: 'Missing required prediction fields (matchName, marketType, selection)' });
-    }
-
-    const homeGoals = typeof body.actualHomeGoals === 'number' ? body.actualHomeGoals : undefined;
-    const awayGoals = typeof body.actualAwayGoals === 'number' ? body.actualAwayGoals : undefined;
-    const isSettled = homeGoals !== undefined && awayGoals !== undefined;
-
-    let status = body.status || 'PENDING';
-    let profitUnits = 0;
-    let payoutUnits = 0;
-
-    if (isSettled) {
-      status = evaluatePredictionOutcome(body.marketType, body.selection, homeGoals, awayGoals);
-      const profitCalc = calculateProfitUnits(status, Number(body.closingOdds) || 1.80, Number(body.stakeUnits) || 1.0);
-      profitUnits = profitCalc.profitUnits;
-      payoutUnits = profitCalc.payoutUnits;
-    }
-
-    const newRecord: PredictionHistoryRecord = {
-      id: body.id || `pred-user-${Date.now()}`,
-      fixtureId: body.fixtureId,
-      date: body.date || new Date().toISOString().split('T')[0],
-      matchName: body.matchName,
-      homeTeam: body.homeTeam || body.matchName.split(' vs ')[0] || 'Home Team',
-      awayTeam: body.awayTeam || body.matchName.split(' vs ')[1] || 'Away Team',
-      homeTeamLogo: body.homeTeamLogo || '⚽',
-      awayTeamLogo: body.awayTeamLogo || '🛡️',
-      leagueId: body.leagueId || 'epl',
-      leagueName: body.leagueName || 'Premier League',
-      marketType: body.marketType,
-      marketLabel: body.marketLabel || body.marketType,
-      selection: body.selection,
-      predictedProbability: Number(body.predictedProbability) || 65,
-      fairOdds: Number(body.fairOdds) || 1.55,
-      closingOdds: Number(body.closingOdds) || 1.80,
-      confidenceLevel: body.confidenceLevel || 'High',
-      stakeUnits: Number(body.stakeUnits) || 1.0,
-      actualHomeGoals: homeGoals,
-      actualAwayGoals: awayGoals,
-      actualScore: isSettled ? `${homeGoals} - ${awayGoals}` : undefined,
-      status,
-      profitUnits,
-      payoutUnits,
-      analysisNote: body.analysisNote || 'Logged via user prediction tracker.',
-      isModelPick: body.isModelPick ?? false,
-      loggedAt: new Date().toISOString()
-    };
-
-    predictionHistoryCache.unshift(newRecord);
-    const summary = computePerformanceSummary(predictionHistoryCache);
-
-    res.json({
-      success: true,
-      record: newRecord,
-      summary
-    });
-  } catch (err: any) {
-    console.error('Error saving prediction record:', err);
-    res.status(500).json({ error: err.message || 'Internal error' });
-  }
+// Trigger incremental ESPN sync for newly completed matches across the Top 7 leagues
+app.post('/api/predictions/history/sync', async (_req, res) => {
+  await syncVerifiedPredictionHistory();
+  const summary = computePerformanceSummary(predictionHistoryCache);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    success: !isHistoryUnavailable || predictionHistoryCache.length > 0,
+    records: predictionHistoryCache,
+    totalCount: predictionHistoryCache.length,
+    summary,
+    syncedAt: historyLastSyncedAt,
+    windowDays: 90,
+    windowStartDate: historyWindowStartDate,
+    windowEndDate: historyWindowEndDate,
+    source: 'Official ESPN Scoreboard API',
+    policy: 'LIVE_VERIFIED_COMPLETED_ONLY',
+    error: isHistoryUnavailable && predictionHistoryCache.length === 0 ? 'HISTORY_DATA_UNAVAILABLE' : undefined,
+    message: isHistoryUnavailable && predictionHistoryCache.length === 0 ? historySyncError : undefined
+  });
 });
 
-// Settle an existing prediction with final score
-app.put('/api/predictions/history/:id/settle', (req, res) => {
-  const { id } = req.params;
-  const { homeGoals, awayGoals, actualScore, analysisNote } = req.body;
-
-  const index = predictionHistoryCache.findIndex((r) => r.id === id);
-  if (index === -1) {
-    return res.status(404).json({ error: 'Prediction record not found' });
-  }
-
-  const record = predictionHistoryCache[index];
-  const hG = Number(homeGoals) || 0;
-  const aG = Number(awayGoals) || 0;
-  const outcome = evaluatePredictionOutcome(record.marketType, record.selection, hG, aG);
-  const { profitUnits, payoutUnits } = calculateProfitUnits(outcome, record.closingOdds, record.stakeUnits);
-
-  const updated: PredictionHistoryRecord = {
-    ...record,
-    actualHomeGoals: hG,
-    actualAwayGoals: aG,
-    actualScore: actualScore || `${hG} - ${aG}`,
-    status: outcome,
-    profitUnits,
-    payoutUnits,
-    analysisNote: analysisNote || record.analysisNote || `Settled ${hG}-${aG}. Outcome: ${outcome}`
-  };
-
-  predictionHistoryCache[index] = updated;
+// Backwards-compatible reset route now refreshes live ESPN verified completed history (zero static fallback)
+app.post('/api/predictions/history/reset', async (_req, res) => {
+  await syncVerifiedPredictionHistory();
   const summary = computePerformanceSummary(predictionHistoryCache);
-
   res.json({
     success: true,
-    record: updated,
-    summary
+    summary,
+    records: predictionHistoryCache,
+    syncedAt: historyLastSyncedAt,
+    windowDays: 90,
+    windowStartDate: historyWindowStartDate,
+    windowEndDate: historyWindowEndDate
   });
-});
-
-// Delete prediction record
-app.delete('/api/predictions/history/:id', (req, res) => {
-  const { id } = req.params;
-  predictionHistoryCache = predictionHistoryCache.filter((r) => r.id !== id);
-  const summary = computePerformanceSummary(predictionHistoryCache);
-  res.json({ success: true, summary });
-});
-
-// Reset prediction history to default benchmark dataset
-app.post('/api/predictions/history/reset', (req, res) => {
-  predictionHistoryCache = [...DEFAULT_PREDICTION_HISTORY];
-  const summary = computePerformanceSummary(predictionHistoryCache);
-  res.json({ success: true, summary, records: predictionHistoryCache });
 });
 
 // --- SITE OWNER ADMIN & COST OPTIMIZATION API ROUTES ---
@@ -883,15 +893,10 @@ app.post('/api/fixtures/sync-live', async (req, res) => {
   }
 });
 
-// Trigger Data Refresh (Official Verified Pipeline)
+// Trigger Data Refresh (Official Verified Pipeline — Active Week + Incremental 90-Day History)
 app.post('/api/jobs/trigger-refresh', async (req, res) => {
   try {
-    const verifiedMatches = await fetchAllVerifiedTop7Fixtures();
-    if (verifiedMatches && verifiedMatches.length > 0) {
-      allFixturesCache = verifiedMatches;
-      isFixtureDataUnavailable = false;
-      lastSyncError = null;
-    }
+    await Promise.allSettled([syncLiveFixtures(), syncVerifiedPredictionHistory()]);
   } catch (e: any) {
     console.error('Trigger refresh error:', e);
   }

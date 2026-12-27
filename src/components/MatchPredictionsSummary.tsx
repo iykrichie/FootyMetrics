@@ -41,6 +41,8 @@ interface MatchPredictionsSummaryProps {
   onSelectHorizon?: (horizon: string) => void;
   isDataUnavailable?: boolean;
   onRetrySync?: () => void;
+  auditedStrikeRate?: number | null;
+  auditedSampleSize?: number;
 }
 
 function formatKickoffDateTime(dateStr: string, timeStr: string): string {
@@ -50,8 +52,13 @@ function formatKickoffDateTime(dateStr: string, timeStr: string): string {
     const year = parseInt(parts[0], 10);
     const month = parseInt(parts[1], 10) - 1;
     const day = parseInt(parts[2], 10);
-    const d = new Date(year, month, day);
-    const dayName = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    const d = new Date(Date.UTC(year, month, day));
+    const dayName = d.toLocaleDateString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC'
+    });
     return `${dayName} · ${timeStr}`;
   }
   return `${dateStr} · ${timeStr}`;
@@ -66,7 +73,9 @@ export const MatchPredictionsSummary: React.FC<MatchPredictionsSummaryProps> = (
   selectedHorizon = 'all',
   onSelectHorizon,
   isDataUnavailable = false,
-  onRetrySync
+  onRetrySync,
+  auditedStrikeRate = null,
+  auditedSampleSize = 0
 }) => {
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [searchQuery, setSearchQuery] = useState('');
@@ -74,7 +83,7 @@ export const MatchPredictionsSummary: React.FC<MatchPredictionsSummaryProps> = (
   const [confidenceFilter, setConfidenceFilter] = useState<'all' | 'today-top' | 'high' | 'medium'>('all');
   const [localHorizon, setLocalHorizon] = useState<string>(selectedHorizon || 'all');
 
-  const activeHorizon = selectedHorizon !== 'all' ? selectedHorizon : localHorizon;
+  const activeHorizon = onSelectHorizon ? selectedHorizon : localHorizon;
 
   const handleHorizonChange = (horizon: string) => {
     setLocalHorizon(horizon);
@@ -220,16 +229,20 @@ export const MatchPredictionsSummary: React.FC<MatchPredictionsSummaryProps> = (
         </div>
 
         <div className="bg-white dark:bg-[#111827] px-4 py-3 rounded-xl border border-slate-200/90 dark:border-slate-800/90 flex flex-col justify-between">
-          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Audited Track Record</p>
+          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Audited 90-Day Record</p>
           <div className="flex items-baseline justify-between gap-2 mt-0.5">
-            <p className="font-num text-xl font-bold text-slate-900 dark:text-white">70%+</p>
+            <p className="font-num text-xl font-bold text-slate-900 dark:text-white">
+              {typeof auditedStrikeRate === 'number' && auditedSampleSize > 0
+                ? `${auditedStrikeRate}%`
+                : 'Live'}
+            </p>
             {onNavigateToHistory && (
               <button
                 type="button"
                 onClick={onNavigateToHistory}
                 className="inline-flex items-center gap-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
               >
-                <span>Ledger</span>
+                <span>{auditedSampleSize > 0 ? `${auditedSampleSize} games` : 'Ledger'}</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
             )}

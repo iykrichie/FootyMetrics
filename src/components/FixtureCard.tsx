@@ -25,8 +25,13 @@ function formatKickoffDateTime(dateStr: string, timeStr: string): string {
     const year = parseInt(parts[0], 10);
     const month = parseInt(parts[1], 10) - 1;
     const day = parseInt(parts[2], 10);
-    const d = new Date(year, month, day);
-    const dayName = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    const d = new Date(Date.UTC(year, month, day));
+    const dayName = d.toLocaleDateString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC'
+    });
     return `${dayName} · ${timeStr}`;
   }
   return `${dateStr} · ${timeStr}`;

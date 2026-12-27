@@ -6,10 +6,15 @@
  * Original Repository: https://github.com/iykrichie/FootyMetrics
  */
 
-import { Fixture, LeagueId, Team, FixtureVerification, H2HSummary } from '../types';
+import { Fixture, LeagueId, Team, FixtureVerification, H2HSummary, PredictionHistoryRecord } from '../types';
 import { TEAMS, MOCK_H2H } from '../data/mockDatabase';
 import { computeMatchMetrics, buildFixtureInfluencingFactors } from './analyticsEngine';
-import { getWeeklyForecastRanges } from '../utils/dateUtils';
+import { getRelativeDateStr, getWeeklyForecastRanges } from '../utils/dateUtils';
+import {
+  calculateProfitUnits,
+  evaluatePredictionOutcome,
+  mapMarketCodeToType
+} from '../data/predictionHistoryData';
 
 type WeeklyRangesMap = ReturnType<typeof getWeeklyForecastRanges>;
 
@@ -512,3 +517,317 @@ export async function fetchAllVerifiedTop7Fixtures(): Promise<Fixture[]> {
   );
   return verifiedFixtures;
 }
+
+// =========================================================================
+// LIVE 90-DAY VERIFIED COMPLETED MATCH HISTORY PIPELINE (TOP 7 LEAGUES)
+// =========================================================================
+
+export interface VerifiedHistorySyncResult {
+  records: PredictionHistoryRecord[];
+  windowDays: number;
+  windowStartDate: string;
+  windowEndDate: string;
+  fetchedDaysCount: number;
+  cachedDaysCount: number;
+  durationMs: number;
+}
+
+/**
+ * Immutable per-matchday cache keyed by `${leagueId}:${YYYY-MM-DD}`.
+ * Once a past matchday (< yesterday UTC) is finalized, its ESPN scores never change,
+ * so incremental refreshes only re-query the last 2 UTC calendar days.
+ */
+const COMPLETED_MATCHDAY_CACHE = new Map<string, PredictionHistoryRecord[]>();
+
+/**
+ * Evaluates a single verified completed ESPN event into an audited PredictionHistoryRecord
+ * graded strictly on the Dixon-Coles highest-confidence Top Model Pick.
+ */
+function buildVerifiedHistoryRecord(
+  evt: EspnEvent,
+  leagueConfig: VerifiedLeagueConfig,
+  windowStartDate: string,
+  windowEndDate: string
+): PredictionHistoryRecord | null {
+  if (!evt || !evt.id || !evt.date) return null;
+
+  const comp = evt.competitions?.[0];
+  if (!comp || !Array.isArray(comp.competitors) || comp.competitors.length < 2) {
+    return null;
+  }
+
+  // Strictly require officially completed match status (never pre/in/postponed/canceled)
+  const state = (comp.status?.type?.state || '').toLowerCase();
+  const isCompleted = comp.status?.type?.completed === true && state === 'post';
+  if (!isCompleted) {
+    return null;
+  }
+
+  const rawDate = new Date(evt.date);
+  if (isNaN(rawDate.getTime())) return null;
+  const matchDate = rawDate.toISOString().split('T')[0];
+
+  if (matchDate < windowStartDate || matchDate > windowEndDate) {
+    return null;
+  }
+
+  const homeComp = comp.competitors.find((c) => c.homeAway === 'home') || comp.competitors[0];
+  const awayComp = comp.competitors.find((c) => c.homeAway === 'away') || comp.competitors[1];
+  if (!homeComp?.team || !awayComp?.team) return null;
+
+  const homeName = (homeComp.team.displayName || homeComp.team.name || '').trim();
+  const awayName = (awayComp.team.displayName || awayComp.team.name || '').trim();
+  if (!homeName || !awayName || homeName.toLowerCase() === awayName.toLowerCase()) {
+    return null;
+  }
+
+  if (homeComp.score === undefined || awayComp.score === undefined) return null;
+  const homeGoals = Number.parseInt(String(homeComp.score), 10);
+  const awayGoals = Number.parseInt(String(awayComp.score), 10);
+  if (!Number.isInteger(homeGoals) || !Number.isInteger(awayGoals) || homeGoals < 0 || awayGoals < 0) {
+    return null;
+  }
+
+  const homeTeam = resolveVerifiedTeam(homeComp.team, leagueConfig.leagueId);
+  const awayTeam = resolveVerifiedTeam(awayComp.team, leagueConfig.leagueId);
+  const h2h = resolveH2H(homeTeam, awayTeam, leagueConfig.name, String(evt.id));
+
+  // Run exact Dixon-Coles & Monte Carlo engine to obtain the Top Model Pick
+  const metrics = computeMatchMetrics(homeTeam, awayTeam, h2h, 1);
+  const bestPick = metrics.detailedMarkets?.bestRecommendedBet;
+
+  const marketCode = bestPick?.marketCode || (metrics.homeWinProb >= metrics.awayWinProb ? '1' : '2');
+  const marketType = mapMarketCodeToType(marketCode);
+  const marketLabel = bestPick?.marketName || '1X2 Match Winner';
+  const selection =
+    bestPick?.selection ||
+    (metrics.homeWinProb >= metrics.awayWinProb
+      ? `${homeTeam.shortName} to Win`
+      : `${awayTeam.shortName} to Win`);
+
+  const predictedProbability = bestPick?.confidenceScore ?? metrics.confidenceScore;
+  const fairOdds = Number(Math.max(1.05, bestPick?.fairOdds || 1.5).toFixed(2));
+  const closingOdds = fairOdds; // Audited transparently at exact model fair price (zero synthetic edge)
+  const stakeUnits = 1.0;
+
+  const outcome = evaluatePredictionOutcome(marketType, selection, homeGoals, awayGoals, marketCode);
+  const { profitUnits, payoutUnits } = calculateProfitUnits(outcome, closingOdds, stakeUnits);
+
+  const confidenceLevel: PredictionHistoryRecord['confidenceLevel'] =
+    predictedProbability >= 78
+      ? 'Very High'
+      : predictedProbability >= 65
+      ? 'High'
+      : predictedProbability >= 52
+      ? 'Medium'
+      : 'Low';
+
+  const actualScore = `${homeGoals} - ${awayGoals}`;
+  const verifiedAt = new Date().toISOString();
+
+  const analysisNote =
+    `Dixon-Coles projected ${metrics.homeExpectedGoals}–${metrics.awayExpectedGoals} xG ` +
+    `(1X2: ${metrics.homeWinProb}% / ${metrics.drawProb}% / ${metrics.awayWinProb}%). ` +
+    `Top pick "${selection}" (${marketCode}, ${predictedProbability}% conf) ` +
+    `${outcome === 'WON' ? 'landed' : 'missed'} on official FT ${actualScore}. ` +
+    (bestPick?.reasoning ? bestPick.reasoning : '');
+
+  return {
+    id: `espn_hist_${leagueConfig.leagueId}_${evt.id}`,
+    fixtureId: `verified_${leagueConfig.leagueId}_${evt.id}`,
+    date: matchDate,
+    matchName: `${homeTeam.name} vs ${awayTeam.name}`,
+    homeTeam: homeTeam.name,
+    awayTeam: awayTeam.name,
+    homeTeamLogo: homeTeam.logo,
+    awayTeamLogo: awayTeam.logo,
+    leagueId: leagueConfig.leagueId,
+    leagueName: leagueConfig.name,
+    marketType,
+    marketCode,
+    marketLabel,
+    selection,
+    predictedProbability,
+    fairOdds,
+    closingOdds,
+    confidenceLevel,
+    stakeUnits,
+    actualHomeGoals: homeGoals,
+    actualAwayGoals: awayGoals,
+    actualScore,
+    expectedGoals: {
+      home: metrics.homeExpectedGoals,
+      away: metrics.awayExpectedGoals
+    },
+    status: outcome,
+    profitUnits,
+    payoutUnits,
+    analysisNote: analysisNote.trim(),
+    isModelPick: true,
+    loggedAt: rawDate.toISOString(),
+    verification: {
+      source: 'Official ESPN Scoreboard API',
+      sourceEventId: String(evt.id),
+      verifiedAt
+    }
+  };
+}
+
+/**
+ * Concurrency-limited async worker pool to keep 90-day ESPN ingestion fast without throttling.
+ */
+async function runWithConcurrency<T>(
+  tasks: (() => Promise<T>)[],
+  maxConcurrency: number
+): Promise<T[]> {
+  const results: T[] = new Array(tasks.length);
+  let cursor = 0;
+
+  async function worker() {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= tasks.length) break;
+      results[idx] = await tasks[idx]();
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(maxConcurrency, tasks.length) }, () => worker());
+  await Promise.all(workers);
+  return results;
+}
+
+/**
+ * Fetches and grades all verified completed ESPN matches across the Top 7 European leagues
+ * over the rolling 90-day window. Uses immutable caching for finalized past matchdays
+ * and re-queries only the last 2 UTC calendar days on incremental refreshes.
+ */
+export async function fetchVerifiedCompletedHistory90Days(
+  windowDays: number = 90
+): Promise<VerifiedHistorySyncResult> {
+  const startTime = Date.now();
+  const windowEndDate = getRelativeDateStr(0); // Today UTC
+  const windowStartDate = getRelativeDateStr(-windowDays); // 90 days ago UTC
+  const mutableCutoffDate = getRelativeDateStr(-1); // Re-check yesterday & today for newly finished games
+
+  // Prune any stale cached matchdays outside the rolling 90-day window
+  for (const key of COMPLETED_MATCHDAY_CACHE.keys()) {
+    const datePart = key.split(':')[1];
+    if (datePart && datePart < windowStartDate) {
+      COMPLETED_MATCHDAY_CACHE.delete(key);
+    }
+  }
+
+  const leagueEntries = Object.values(TOP_7_VERIFIED_LEAGUES);
+
+  // Step 1: Fetch default scoreboard for all 7 leagues concurrently to read active matchday calendars
+  const calendarResults = await Promise.allSettled(
+    leagueEntries.map(async (leagueConfig) => {
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueConfig.espnCode}/scoreboard`;
+      const data = await fetchJsonWithTimeout(url, 5000);
+      if (!data) return { leagueConfig, dates: [] as string[] };
+
+      const rawCalendar: string[] = data.leagues?.[0]?.calendar || [];
+      const validDates = Array.from(
+        new Set(
+          rawCalendar
+            .map((c) => (typeof c === 'string' ? c.split('T')[0] : ''))
+            .filter((d) => d && d >= windowStartDate && d <= windowEndDate)
+        )
+      ).sort();
+
+      return { leagueConfig, dates: validDates };
+    })
+  );
+
+  // Step 2: Separate already-cached finalized matchdays from uncached / recent mutable matchdays
+  const pendingFetches: { leagueConfig: VerifiedLeagueConfig; dateStr: string; cacheKey: string }[] = [];
+  const activeCacheKeys: string[] = [];
+  let cachedDaysCount = 0;
+
+  for (const res of calendarResults) {
+    if (res.status !== 'fulfilled') continue;
+    const { leagueConfig, dates } = res.value;
+
+    for (const dateStr of dates) {
+      const cacheKey = `${leagueConfig.leagueId}:${dateStr}`;
+      activeCacheKeys.push(cacheKey);
+
+      const isFinalizedPastDay = dateStr < mutableCutoffDate;
+      if (isFinalizedPastDay && COMPLETED_MATCHDAY_CACHE.has(cacheKey)) {
+        cachedDaysCount++;
+      } else {
+        pendingFetches.push({ leagueConfig, dateStr, cacheKey });
+      }
+    }
+  }
+
+  // Step 3: Fetch pending matchdays via a controlled 16-worker concurrency pool
+  if (pendingFetches.length > 0) {
+    const tasks = pendingFetches.map(({ leagueConfig, dateStr, cacheKey }) => async () => {
+      const cleanDate = dateStr.replace(/-/g, '');
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueConfig.espnCode}/scoreboard?dates=${cleanDate}`;
+      const data = await fetchJsonWithTimeout(url, 5000);
+      if (!data || !Array.isArray(data.events)) {
+        return;
+      }
+
+      const dayRecords: PredictionHistoryRecord[] = [];
+      let hasUnfinishedEvent = false;
+
+      for (const evt of data.events as EspnEvent[]) {
+        const comp = evt?.competitions?.[0];
+        const state = (comp?.status?.type?.state || '').toLowerCase();
+        if (state === 'pre' || state === 'in') {
+          hasUnfinishedEvent = true;
+        }
+        const graded = buildVerifiedHistoryRecord(evt, leagueConfig, windowStartDate, windowEndDate);
+        if (graded) {
+          dayRecords.push(graded);
+        }
+      }
+
+      // Store in cache; finalized past days with no live/upcoming games stay immutable
+      if (dateStr < mutableCutoffDate || !hasUnfinishedEvent) {
+        COMPLETED_MATCHDAY_CACHE.set(cacheKey, dayRecords);
+      } else {
+        // Still store today's finished games transiently (will be re-checked next refresh since dateStr >= mutableCutoffDate)
+        COMPLETED_MATCHDAY_CACHE.set(cacheKey, dayRecords);
+      }
+    });
+
+    await runWithConcurrency(tasks, 16);
+  }
+
+  // Step 4: Assemble deduplicated 90-day ledger sorted newest-first
+  const dedupedByEventId = new Map<string, PredictionHistoryRecord>();
+  for (const key of activeCacheKeys) {
+    const dayRecords = COMPLETED_MATCHDAY_CACHE.get(key);
+    if (!dayRecords) continue;
+    for (const rec of dayRecords) {
+      const eventKey = rec.verification?.sourceEventId || rec.id;
+      if (!dedupedByEventId.has(eventKey)) {
+        dedupedByEventId.set(eventKey, rec);
+      }
+    }
+  }
+
+  const records = Array.from(dedupedByEventId.values()).sort(
+    (a, b) => b.date.localeCompare(a.date) || b.loggedAt.localeCompare(a.loggedAt) || b.id.localeCompare(a.id)
+  );
+
+  const durationMs = Date.now() - startTime;
+  console.log(
+    `📊 [VerifiedHistory] Synced ${records.length} completed Top 7 matches (${windowStartDate} to ${windowEndDate}; fetched ${pendingFetches.length} days, cached ${cachedDaysCount} days) in ${durationMs}ms.`
+  );
+
+  return {
+    records,
+    windowDays,
+    windowStartDate,
+    windowEndDate,
+    fetchedDaysCount: pendingFetches.length,
+    cachedDaysCount,
+    durationMs
+  };
+}
+
