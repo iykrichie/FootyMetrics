@@ -7,7 +7,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { MatchMetrics, Team } from '../types';
+import { MatchMetrics, Team } from '../../types';
 import { Layers, ArrowRightLeft, Sparkles, Activity } from 'lucide-react';
 import {
   RadarChart,

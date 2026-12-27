@@ -7,9 +7,9 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { AIMatchAnalysisReport, Fixture } from '../types';
-import { LEAGUE_MAP } from '../data/leaguesConfig';
-import { TeamLogo } from './TeamLogo';
+import { AIMatchAnalysisReport, Fixture } from '../../types';
+import { LEAGUE_MAP } from '../../data/leaguesConfig';
+import { TeamLogo } from '../common/TeamLogo';
 import {
   X,
   Sparkles,

@@ -7,7 +7,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { ModelPerformanceMetrics } from '../types';
+import { ModelPerformanceMetrics } from '../../types';
 import { Cpu, CheckCircle2, Award, Activity, BarChart2, ShieldCheck, RefreshCw } from 'lucide-react';
 import {
   BarChart,

@@ -16,7 +16,7 @@ This repository represents original creative, architectural, and engineering wor
 
 1. **Source Code & Engineering Architecture**: Full-stack TypeScript/React/Express codebase, strictly verified ESPN Top 7 European league ingestion pipeline, single-week Monday–Sunday matchweek engine, Dixon-Coles & Monte Carlo statistical computation engine, verified-gated Gemini AI proxy, and performance caching/compression layer.
 2. **Original Product Concept & UI/UX Design System**: Visual design language, information hierarchy, proportional zero-overflow fixture table layout, daily Monday–Sunday matchweek strip, interactive match analysis report layout, and dark/light editorial aesthetic.
-3. **Documentation & Architectural Blueprints**: `ARCHITECTURE.md`, `MODEL_SPECIFICATION.md`, `BUILD_PLAN.md`, `BUILD_PLAN_LIGHT.md`, `LOCAL_SETUP.md`, `DEPLOYMENT.md`, and Mermaid flow diagrams.
+3. **Documentation & Architectural Blueprints**: `docs/ARCHITECTURE.md`, `docs/MODEL_SPECIFICATION.md`, `docs/PORTFOLIO_SLIDE_DECK.md`, `docs/BUILD_PLAN.md`, `docs/BUILD_PLAN_LIGHT.md`, `docs/LOCAL_SETUP.md`, `docs/DEPLOYMENT.md`, and Mermaid flow diagrams.
 4. **Brand Identity & Trademarks**: The **FootyMetrics** name, **FM** brand mark, **VantageArk** affiliation, and associated promotional copy.
 
 ---

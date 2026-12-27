@@ -8,7 +8,6 @@
 import express from 'express';
 import path from 'path';
 import zlib from 'node:zlib';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 
 import { LEAGUES, TEAMS, MOCK_MODEL_PERFORMANCE, MOCK_SYSTEM_JOBS } from './src/data/mockDatabase.ts';
@@ -18,7 +17,7 @@ import {
   TOP_7_VERIFIED_LEAGUES
 } from './src/services/verifiedFixtureService.ts';
 import { computeMatchMetrics } from './src/services/analyticsEngine.ts';
-import { AIMatchAnalysisReport, Fixture, League, PredictionHistoryRecord, Team } from './src/types.ts';
+import { AIMatchAnalysisReport, Fixture, League, PredictionHistoryRecord, Team } from './src/types/index.ts';
 import { getRelativeDateStr, getMondayOfWeek, parseDateString, getWeeklyForecastRanges } from './src/utils/dateUtils.ts';
 import { computePerformanceSummary } from './src/data/predictionHistoryData.ts';
 
@@ -920,6 +919,7 @@ app.post('/api/jobs/trigger-refresh', async (req, res) => {
 
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa'

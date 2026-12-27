@@ -7,9 +7,9 @@
  */
 
 import React, { useState, useMemo, useDeferredValue } from 'react';
-import { League, Team } from '../types';
+import { League, Team } from '../../types';
 import { Search } from 'lucide-react';
-import { TeamLogo } from './TeamLogo';
+import { TeamLogo } from '../common/TeamLogo';
 
 interface LeagueStandingsTableProps {
   leagues: League[];

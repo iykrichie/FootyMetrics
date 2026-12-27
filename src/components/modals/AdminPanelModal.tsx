@@ -7,7 +7,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { AdBannerSlot, CacheOptimizationStats, SiteAdminSettings } from '../types';
+import { AdBannerSlot, CacheOptimizationStats, SiteAdminSettings } from '../../types';
 import {
   Shield,
   X,

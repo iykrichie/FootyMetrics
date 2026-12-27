@@ -7,7 +7,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { Fixture } from '../types';
+import { Fixture } from '../../types';
 import { Bot, AlertTriangle, ShieldCheck, Sparkles, TrendingUp, ChevronRight, Crown, Lock } from 'lucide-react';
 
 interface AIReportsDigestProps {

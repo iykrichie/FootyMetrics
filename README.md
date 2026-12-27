@@ -35,7 +35,7 @@ flowchart LR
     Gemini --> SPA
 ```
 
-> 📘 For complete sequence diagrams, AI gating flowcharts, and bundle/caching engineering details, see **[ARCHITECTURE.md](./ARCHITECTURE.md)**.
+> 📘 For complete sequence diagrams, AI gating flowcharts, and bundle/caching engineering details, see **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)**.
 
 ---
 
@@ -60,31 +60,51 @@ flowchart LR
 ## 📁 Repository Structure
 
 ```text
+├── docs/                              # Technical, architecture, setup & portfolio docs
+│   ├── ARCHITECTURE.md                # System architecture, Mermaid flow diagrams & perf matrix
+│   ├── MODEL_SPECIFICATION.md         # Dixon-Coles math model & Monte Carlo specification
+│   ├── PORTFOLIO_SLIDE_DECK.md        # Executive case study, 14-slide deck & AI engineering showcase
+│   ├── LOCAL_SETUP.md                 # Docker Desktop & native Node.js local run/test guide
+│   ├── DEPLOYMENT.md                  # Docker, Nginx, PM2, and Cloud Run production guide
+│   ├── BUILD_PLAN.md                  # Full end-to-end rebuild blueprint
+│   └── BUILD_PLAN_LIGHT.md            # Minimalist FootyMetrics Lite rebuild blueprint
+├── public/
+│   └── favicon.ico                    # Static browser icon served by Vite & Express
 ├── src/
-│   ├── components/            # Eager dashboard + React.lazy tabs & modals
+│   ├── components/
+│   │   ├── layout/                    # Header, Footer, WorkspaceToolbar, VerticalAdBanner
+│   │   ├── common/                    # Shared UI primitives (TeamLogo)
+│   │   ├── fixtures/                  # Weekly Mon–Sun slate (MatchPredictionsSummary, FixtureCard)
+│   │   ├── analytics/                 # React.lazy workspaces (PredictionHistoryView, Standings, Compare, AI Digest, ML Lab, Arch Docs)
+│   │   └── modals/                    # React.lazy modals (MatchAnalysisModal, DocsModal, AdminPanelModal, UserAuthModal)
 │   ├── data/
-│   │   ├── leaguesConfig.ts   # Lightweight Top 7 leagues config & O(1) map (client-safe)
-│   │   ├── mockDatabase.ts    # Server-side team rating baselines & H2H lookups
-│   │   └── predictionHistoryData.ts
+│   │   ├── leaguesConfig.ts           # Lightweight Top 7 leagues config & O(1) map (client-safe)
+│   │   ├── teamsData.ts               # Core league club ratings & metadata
+│   │   ├── extraLeaguesTeams.ts       # Eredivisie & Liga Portugal club ratings
+│   │   ├── realH2HData.ts             # Historical head-to-head lookup records
+│   │   ├── fixturesSchedule.ts        # Reference schedule helpers
+│   │   ├── mockDatabase.ts            # Server-side team rating baselines & H2H lookups
+│   │   └── predictionHistoryData.ts   # Deterministic market grading, 90-day analytics & v2 cache
 │   ├── services/
-│   │   ├── analyticsEngine.ts        # Dixon-Coles & Monte Carlo math engine
-│   │   └── verifiedFixtureService.ts # Parallel ESPN fetcher & strict validator
-│   ├── utils/dateUtils.ts     # Strict 7-day Monday–Sunday active matchweek calendar math
-│   ├── types.ts               # Shared TypeScript interfaces
-│   ├── App.tsx                # Code-split SPA shell
-│   └── main.tsx               # Client entrypoint
-├── server.ts                  # Express API, zlib compression, TTL sync, Vite middleware
-├── LICENSE                    # Official Apache License 2.0
-├── NOTICE                     # Legally binding Apache 2.0 attribution notice (§4(d))
-├── COPYRIGHT.md               # Design concept protection, brand rights & fork credit rules
-├── CONTRIBUTING.md            # Forking, attribution & pull request guidelines
-├── CITATION.cff               # GitHub-native repository citation metadata
-├── ARCHITECTURE.md            # System architecture, Mermaid flow diagrams & perf matrix
-├── LOCAL_SETUP.md             # Docker Desktop & native Node.js local run/test guide
-├── DEPLOYMENT.md              # Docker, Nginx, PM2, and Cloud Run production guide
-├── MODEL_SPECIFICATION.md     # Dixon-Coles math model & Monte Carlo specification
-├── BUILD_PLAN.md              # Full end-to-end rebuild blueprint
-└── BUILD_PLAN_LIGHT.md        # Minimalist FootyMetrics Lite rebuild blueprint
+│   │   ├── analyticsEngine.ts         # Dixon-Coles bivariate Poisson & Monte Carlo engine
+│   │   └── verifiedFixtureService.ts  # Parallel ESPN fetcher, strict validator & 90-day history sync
+│   ├── styles/
+│   │   └── index.css                  # Global Tailwind CSS v4 & typography tokens
+│   ├── types/
+│   │   └── index.ts                   # Shared TypeScript domain interfaces
+│   ├── utils/
+│   │   └── dateUtils.ts               # Strict 7-day Monday–Sunday UTC matchweek calendar math
+│   ├── App.tsx                        # Code-split React 19 SPA shell
+│   └── main.tsx                       # Client entrypoint
+├── server.ts                          # Express API, zlib compression, TTL sync & lazy Vite dev middleware
+├── index.html                         # Vite HTML entry point
+├── Dockerfile                         # Multi-stage Node 22 Alpine production container
+├── docker-compose.yml                 # Local Docker Compose orchestration
+├── LICENSE                            # Official Apache License 2.0
+├── NOTICE                             # Legally binding Apache 2.0 attribution notice (§4(d))
+├── COPYRIGHT.md                       # Design concept protection, brand rights & fork credit rules
+├── CONTRIBUTING.md                    # Forking, attribution & pull request guidelines
+└── CITATION.cff                       # GitHub-native repository citation metadata
 ```
 
 ---
@@ -170,11 +190,12 @@ Navigate to `http://localhost:3000`.
 
 ## 📖 Further Documentation
 
-- 🏛️ **[ARCHITECTURE.md](./ARCHITECTURE.md)** - Complete system architecture, Mermaid flow diagrams, caching architecture, and performance engineering details.
-- 💻 **[LOCAL_SETUP.md](./LOCAL_SETUP.md)** - Step-by-step guide for local laptop execution via **Docker Desktop** (Windows WSL2, macOS Intel/Apple Silicon, Linux) and native Node.js, including verification tests.
-- 🐳 **[DEPLOYMENT.md](./DEPLOYMENT.md)** - Production hosting with **Docker**, **Nginx**, **Cloud Run**, and **PM2**.
-- 📊 **[MODEL_SPECIFICATION.md](./MODEL_SPECIFICATION.md)** - Mathematical documentation of the Dixon-Coles bivariate Poisson model & Monte Carlo engine.
-- 🏗️ **[BUILD_PLAN.md](./BUILD_PLAN.md)** & ⚡ **[BUILD_PLAN_LIGHT.md](./BUILD_PLAN_LIGHT.md)** - Full and minimalist rebuild blueprints.
+- 🏛️ **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** - Complete system architecture, Mermaid flow diagrams, caching architecture, and performance engineering details.
+- 🎯 **[docs/PORTFOLIO_SLIDE_DECK.md](./docs/PORTFOLIO_SLIDE_DECK.md)** - Executive 14-slide portfolio case study & AI-augmented engineering showcase for hiring managers and researchers.
+- 📊 **[docs/MODEL_SPECIFICATION.md](./docs/MODEL_SPECIFICATION.md)** - Mathematical documentation of the Dixon-Coles bivariate Poisson model & Monte Carlo engine.
+- 💻 **[docs/LOCAL_SETUP.md](./docs/LOCAL_SETUP.md)** - Step-by-step guide for local laptop execution via **Docker Desktop** (Windows WSL2, macOS Intel/Apple Silicon, Linux) and native Node.js, including verification tests.
+- 🐳 **[docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)** - Production hosting with **Docker**, **Nginx**, **Cloud Run**, and **PM2**.
+- 🏗️ **[docs/BUILD_PLAN.md](./docs/BUILD_PLAN.md)** & ⚡ **[docs/BUILD_PLAN_LIGHT.md](./docs/BUILD_PLAN_LIGHT.md)** - Full and minimalist rebuild blueprints.
 - ⚖️ **[COPYRIGHT.md](./COPYRIGHT.md)**, **[LICENSE](./LICENSE)**, **[NOTICE](./NOTICE)** & **[CONTRIBUTING.md](./CONTRIBUTING.md)** - Legal copyright protection, design concept rights, and fork attribution policy.
 
 ---

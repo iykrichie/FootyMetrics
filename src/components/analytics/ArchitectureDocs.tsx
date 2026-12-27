@@ -7,7 +7,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { SystemJobLog } from '../types';
+import { SystemJobLog } from '../../types';
 import { Activity, Server, Code, Terminal, Play, Layers } from 'lucide-react';
 
 const API_ENDPOINTS = [

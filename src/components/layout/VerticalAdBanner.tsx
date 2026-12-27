@@ -7,7 +7,7 @@
  */
 
 import React from 'react';
-import { AdBannerSlot } from '../types';
+import { AdBannerSlot } from '../../types';
 import { ExternalLink } from 'lucide-react';
 
 interface VerticalAdBannerProps {

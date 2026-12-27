@@ -7,11 +7,11 @@
  */
 
 import React from 'react';
-import { Fixture } from '../types';
-import { LEAGUE_MAP } from '../data/leaguesConfig';
+import { Fixture } from '../../types';
+import { LEAGUE_MAP } from '../../data/leaguesConfig';
 import { ShieldCheck, ChevronRight } from 'lucide-react';
-import { TeamLogo } from './TeamLogo';
-import { formatRelativeDateLabel } from '../utils/dateUtils';
+import { TeamLogo } from '../common/TeamLogo';
+import { formatRelativeDateLabel } from '../../utils/dateUtils';
 
 interface FixtureCardProps {
   fixture: Fixture;

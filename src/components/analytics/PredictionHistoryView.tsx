@@ -14,14 +14,14 @@ import {
   PredictionMarketType,
   PredictionOutcome,
   PredictionPerformanceSummary
-} from '../types';
+} from '../../types';
 import {
   getStoredPredictionHistory,
   savePredictionHistoryToStorage,
   computePerformanceSummary
-} from '../data/predictionHistoryData';
-import { LEAGUES, LEAGUE_MAP } from '../data/leaguesConfig';
-import { TeamLogo } from './TeamLogo';
+} from '../../data/predictionHistoryData';
+import { LEAGUES, LEAGUE_MAP } from '../../data/leaguesConfig';
+import { TeamLogo } from '../common/TeamLogo';
 import {
   CheckCircle2,
   XCircle,

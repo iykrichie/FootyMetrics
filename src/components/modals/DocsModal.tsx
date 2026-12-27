@@ -8,7 +8,7 @@
 
 import React, { useState } from 'react';
 import { X, Server, Terminal, BookOpen, Layers, Code, Play, Activity } from 'lucide-react';
-import { ArchitectureDocs } from './ArchitectureDocs';
+import { ArchitectureDocs } from '../analytics/ArchitectureDocs';
 
 interface DocsModalProps {
   isOpen: boolean;

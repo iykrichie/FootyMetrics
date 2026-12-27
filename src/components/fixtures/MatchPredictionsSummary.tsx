@@ -7,8 +7,8 @@
  */
 
 import React, { useState, useMemo, useDeferredValue } from 'react';
-import { Fixture } from '../types';
-import { LEAGUE_MAP } from '../data/leaguesConfig';
+import { Fixture } from '../../types';
+import { LEAGUE_MAP } from '../../data/leaguesConfig';
 import {
   Calendar,
   Search,
@@ -22,13 +22,13 @@ import {
   X
 } from 'lucide-react';
 import { FixtureCard } from './FixtureCard';
-import { TeamLogo } from './TeamLogo';
+import { TeamLogo } from '../common/TeamLogo';
 import {
   getCurrentWeekRange,
   getWeekDaysList,
   formatRelativeDateLabel,
   SYSTEM_TODAY
-} from '../utils/dateUtils';
+} from '../../utils/dateUtils';
 
 interface MatchPredictionsSummaryProps {
   fixtures: Fixture[];

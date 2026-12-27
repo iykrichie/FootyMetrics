@@ -8,11 +8,11 @@
 
 import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Fixture, League, Team, SiteAdminSettings, PredictionPerformanceSummary } from './types';
-import { Header } from './components/Header';
-import { WorkspaceToolbar } from './components/WorkspaceToolbar';
-import { MatchPredictionsSummary } from './components/MatchPredictionsSummary';
-import { Footer } from './components/Footer';
-import { VerticalAdBanner } from './components/VerticalAdBanner';
+import { Header } from './components/layout/Header';
+import { WorkspaceToolbar } from './components/layout/WorkspaceToolbar';
+import { MatchPredictionsSummary } from './components/fixtures/MatchPredictionsSummary';
+import { Footer } from './components/layout/Footer';
+import { VerticalAdBanner } from './components/layout/VerticalAdBanner';
 import { LEAGUES } from './data/leaguesConfig';
 import {
   computePerformanceSummary,
@@ -24,34 +24,34 @@ import { ExternalLink, ShieldAlert } from 'lucide-react';
 
 // Code-split secondary views and modals so initial bundle only ships the core dashboard
 const PredictionHistoryView = lazy(() =>
-  import('./components/PredictionHistoryView').then((m) => ({ default: m.PredictionHistoryView }))
+  import('./components/analytics/PredictionHistoryView').then((m) => ({ default: m.PredictionHistoryView }))
 );
 const LeagueStandingsTable = lazy(() =>
-  import('./components/LeagueStandingsTable').then((m) => ({ default: m.LeagueStandingsTable }))
+  import('./components/analytics/LeagueStandingsTable').then((m) => ({ default: m.LeagueStandingsTable }))
 );
 const TeamComparisonView = lazy(() =>
-  import('./components/TeamComparisonView').then((m) => ({ default: m.TeamComparisonView }))
+  import('./components/analytics/TeamComparisonView').then((m) => ({ default: m.TeamComparisonView }))
 );
 const AIReportsDigest = lazy(() =>
-  import('./components/AIReportsDigest').then((m) => ({ default: m.AIReportsDigest }))
+  import('./components/analytics/AIReportsDigest').then((m) => ({ default: m.AIReportsDigest }))
 );
 const MLModelLab = lazy(() =>
-  import('./components/MLModelLab').then((m) => ({ default: m.MLModelLab }))
+  import('./components/analytics/MLModelLab').then((m) => ({ default: m.MLModelLab }))
 );
 const ArchitectureDocs = lazy(() =>
-  import('./components/ArchitectureDocs').then((m) => ({ default: m.ArchitectureDocs }))
+  import('./components/analytics/ArchitectureDocs').then((m) => ({ default: m.ArchitectureDocs }))
 );
 const MatchAnalysisModal = lazy(() =>
-  import('./components/MatchAnalysisModal').then((m) => ({ default: m.MatchAnalysisModal }))
+  import('./components/modals/MatchAnalysisModal').then((m) => ({ default: m.MatchAnalysisModal }))
 );
 const DocsModal = lazy(() =>
-  import('./components/DocsModal').then((m) => ({ default: m.DocsModal }))
+  import('./components/modals/DocsModal').then((m) => ({ default: m.DocsModal }))
 );
 const AdminPanelModal = lazy(() =>
-  import('./components/AdminPanelModal').then((m) => ({ default: m.AdminPanelModal }))
+  import('./components/modals/AdminPanelModal').then((m) => ({ default: m.AdminPanelModal }))
 );
 const UserAuthModal = lazy(() =>
-  import('./components/UserAuthModal').then((m) => ({ default: m.UserAuthModal }))
+  import('./components/modals/UserAuthModal').then((m) => ({ default: m.UserAuthModal }))
 );
 
 const TabLoadingFallback: React.FC = () => (
