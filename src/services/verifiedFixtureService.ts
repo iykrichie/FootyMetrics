@@ -6,9 +6,10 @@
  * Original Repository: https://github.com/iykrichie/FootyMetrics
  */
 
-import { Fixture, LeagueId, Team, FixtureVerification, H2HSummary, PredictionHistoryRecord } from '../types';
+import { Fixture, LeagueId, Team, FixtureVerification, H2HSummary, PredictionHistoryRecord, MarketOddsSnapshot } from '../types';
 import { TEAMS, MOCK_H2H } from '../data/mockDatabase';
 import { computeMatchMetrics, buildFixtureInfluencingFactors } from './analyticsEngine';
+import { CompletedMatchSample, LeagueDixonColesModel } from './dixonColesMle';
 import { getRelativeDateStr, getWeeklyForecastRanges } from '../utils/dateUtils';
 import {
   calculateProfitUnits,
@@ -117,6 +118,7 @@ interface EspnCompetition {
       detail?: string;
     };
   };
+  odds?: any[];
 }
 
 interface EspnEvent {
@@ -178,11 +180,13 @@ function resolveVerifiedTeam(espnTeam: EspnCompetitor['team'], leagueId: LeagueI
   }
 
   const logoUrl = espnTeam.logo || (matchInDb ? matchInDb.logo : '⚽');
+  const espnTeamId = espnTeam.id ? String(espnTeam.id) : undefined;
 
   let resolved: Team;
   if (matchInDb) {
     resolved = {
       ...matchInDb,
+      espnTeamId,
       name: teamName,
       logo: logoUrl
     };
@@ -197,6 +201,7 @@ function resolveVerifiedTeam(espnTeam: EspnCompetitor['team'], leagueId: LeagueI
 
     resolved = {
       id: `verified_team_${espnTeam.id || hash}`,
+      espnTeamId,
       name: teamName,
       shortName,
       leagueId,
@@ -232,6 +237,119 @@ function resolveVerifiedTeam(espnTeam: EspnCompetitor['team'], leagueId: LeagueI
 
   RESOLVED_TEAM_CACHE.set(cacheKey, resolved);
   return resolved;
+}
+
+/**
+ * Converts an American odds value (e.g. "+360", "-120", "EVEN", -145) into decimal odds.
+ * Returns null if the input is missing, malformed, or outside sensible sportsbook bounds.
+ */
+export function parseAmericanToDecimalOdds(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'string') {
+    const cleaned = raw.trim().toUpperCase();
+    if (!cleaned) return null;
+    if (cleaned === 'EVEN' || cleaned === 'EV' || cleaned === 'PK') {
+      return 2.0;
+    }
+    const parsed = Number.parseFloat(cleaned.replace(/^\+/, ''));
+    if (!Number.isFinite(parsed)) return null;
+    raw = parsed;
+  }
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+
+  let decimal: number;
+  if (raw >= 100) {
+    decimal = 1 + raw / 100;
+  } else if (raw <= -100) {
+    decimal = 1 + 100 / Math.abs(raw);
+  } else {
+    return null;
+  }
+
+  if (!Number.isFinite(decimal) || decimal <= 1.01 || decimal > 250) {
+    return null;
+  }
+  return decimal;
+}
+
+/**
+ * Parses live sportsbook odds (e.g. DraftKings) embedded in an ESPN Scoreboard competition.
+ * Never fabricates odds: returns undefined when ESPN provides no valid 3-way moneyline.
+ */
+function parseEspnMarketOdds(comp: EspnCompetition): MarketOddsSnapshot | undefined {
+  if (!Array.isArray(comp.odds) || comp.odds.length === 0) return undefined;
+
+  for (const entry of comp.odds) {
+    if (!entry || typeof entry !== 'object') continue;
+
+    const homeDecRaw = parseAmericanToDecimalOdds(
+      entry.moneyline?.home?.close?.odds ?? entry.homeTeamOdds?.moneyLine
+    );
+    const drawDecRaw = parseAmericanToDecimalOdds(
+      entry.moneyline?.draw?.close?.odds ?? entry.drawOdds?.moneyLine
+    );
+    const awayDecRaw = parseAmericanToDecimalOdds(
+      entry.moneyline?.away?.close?.odds ?? entry.awayTeamOdds?.moneyLine
+    );
+
+    if (!homeDecRaw || !drawDecRaw || !awayDecRaw) continue;
+
+    const invH = 1 / homeDecRaw;
+    const invD = 1 / drawDecRaw;
+    const invA = 1 / awayDecRaw;
+    const sumInv = invH + invD + invA;
+    if (sumInv <= 0) continue;
+
+    const overroundPct = Number(((sumInv - 1) * 100).toFixed(1));
+    const homeImpliedProb = Math.round((invH / sumInv) * 100);
+    const drawImpliedProb = Math.round((invD / sumInv) * 100);
+    const awayImpliedProb = Math.max(1, 100 - homeImpliedProb - drawImpliedProb);
+
+    const homeOpenRaw = parseAmericanToDecimalOdds(entry.moneyline?.home?.open?.odds);
+    const drawOpenRaw = parseAmericanToDecimalOdds(entry.moneyline?.draw?.open?.odds);
+    const awayOpenRaw = parseAmericanToDecimalOdds(entry.moneyline?.away?.open?.odds);
+
+    const snapshot: MarketOddsSnapshot = {
+      provider: String(entry.provider?.displayName || entry.provider?.name || 'DraftKings').trim(),
+      homeDecimalOdds: Number(homeDecRaw.toFixed(2)),
+      drawDecimalOdds: Number(drawDecRaw.toFixed(2)),
+      awayDecimalOdds: Number(awayDecRaw.toFixed(2)),
+      homeOpenOdds: homeOpenRaw ? Number(homeOpenRaw.toFixed(2)) : undefined,
+      drawOpenOdds: drawOpenRaw ? Number(drawOpenRaw.toFixed(2)) : undefined,
+      awayOpenOdds: awayOpenRaw ? Number(awayOpenRaw.toFixed(2)) : undefined,
+      homeImpliedProb,
+      drawImpliedProb,
+      awayImpliedProb,
+      overroundPct
+    };
+
+    const overLineStr = String(entry.total?.over?.close?.line || '');
+    const isLine25 = Number(entry.overUnder) === 2.5 || overLineStr.includes('2.5');
+    if (isLine25) {
+      const overDecRaw = parseAmericanToDecimalOdds(
+        entry.total?.over?.close?.odds ?? entry.overOdds
+      );
+      const underDecRaw = parseAmericanToDecimalOdds(
+        entry.total?.under?.close?.odds ?? entry.underOdds
+      );
+      if (overDecRaw && underDecRaw) {
+        const invO = 1 / overDecRaw;
+        const invU = 1 / underDecRaw;
+        const sumOU = invO + invU;
+        if (sumOU > 0) {
+          const overProb = Math.round((invO / sumOU) * 100);
+          snapshot.over2_5DecimalOdds = Number(overDecRaw.toFixed(2));
+          snapshot.under2_5DecimalOdds = Number(underDecRaw.toFixed(2));
+          snapshot.over2_5ImpliedProb = overProb;
+          snapshot.under2_5ImpliedProb = Math.max(1, 100 - overProb);
+        }
+      }
+    }
+
+    return snapshot;
+  }
+
+  return undefined;
 }
 
 /**
@@ -344,10 +462,11 @@ export function validateAndVerifyRawEvent(
   // 6. Single active week assignment (Monday–Sunday)
   const computedWeekend: 1 = 1;
 
-  // 7. Verified Head-to-Head & Predictive Analytics
+  // 7. Verified Head-to-Head, Optional Live Market Odds & Predictive Analytics
   // NOTE: Predictions are ONLY generated AFTER the fixture has passed all verification checks above.
   const h2h = resolveH2H(homeTeam, awayTeam, leagueConfig.name, String(evt.id));
-  const metrics = computeMatchMetrics(homeTeam, awayTeam, h2h, computedWeekend);
+  const marketOdds = parseEspnMarketOdds(comp);
+  const metrics = computeMatchMetrics(homeTeam, awayTeam, h2h, computedWeekend, undefined, marketOdds);
   const influencingFactors = buildFixtureInfluencingFactors(homeTeam, awayTeam, computedWeekend);
 
   const verification: FixtureVerification = {
@@ -386,16 +505,25 @@ export function validateAndVerifyRawEvent(
     influencingFactors,
     status: isCompleted ? 'completed' : 'upcoming',
     result: isCompleted || stateName === 'in' ? { homeGoals, awayGoals } : undefined,
-    verification
+    verification,
+    marketOdds
   };
 }
+
+const ESPN_SCOREBOARD_HOSTS = [
+  'https://site.web.api.espn.com',
+  'https://site.api.espn.com'
+] as const;
 
 async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<any | null> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, {
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0'
+      },
       signal: controller.signal
     });
     if (!response.ok) return null;
@@ -405,6 +533,20 @@ async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<any
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+async function fetchEspnScoreboardJson(
+  espnCode: string,
+  cleanDate?: string,
+  timeoutMs: number = 5000
+): Promise<any | null> {
+  const suffix = cleanDate ? `?dates=${cleanDate}` : '';
+  for (const host of ESPN_SCOREBOARD_HOSTS) {
+    const url = `${host}/apis/site/v2/sports/soccer/${espnCode}/scoreboard${suffix}`;
+    const data = await fetchJsonWithTimeout(url, timeoutMs);
+    if (data) return data;
+  }
+  return null;
 }
 
 /**
@@ -418,8 +560,7 @@ async function fetchLeagueVerifiedEvents(
   windowStartDate: string,
   windowEndDate: string
 ): Promise<{ leagueConfig: VerifiedLeagueConfig; events: EspnEvent[] }> {
-  const defaultUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueConfig.espnCode}/scoreboard`;
-  const defaultData = await fetchJsonWithTimeout(defaultUrl, 4500);
+  const defaultData = await fetchEspnScoreboardJson(leagueConfig.espnCode, undefined, 4500);
 
   if (!defaultData) {
     console.warn(`[VerifiedFixtures] Scoreboard fetch unavailable for ${leagueConfig.name}`);
@@ -455,8 +596,7 @@ async function fetchLeagueVerifiedEvents(
     const dayResults = await Promise.allSettled(
       activeWeekDates.map((dateStr) => {
         const cleanDate = dateStr.replace(/-/g, '');
-        const dayUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueConfig.espnCode}/scoreboard?dates=${cleanDate}`;
-        return fetchJsonWithTimeout(dayUrl, 4500);
+        return fetchEspnScoreboardJson(leagueConfig.espnCode, cleanDate, 4500);
       })
     );
 
@@ -519,11 +659,12 @@ export async function fetchAllVerifiedTop7Fixtures(): Promise<Fixture[]> {
 }
 
 // =========================================================================
-// LIVE 90-DAY VERIFIED COMPLETED MATCH HISTORY PIPELINE (TOP 7 LEAGUES)
+// LIVE 180-DAY VERIFIED COMPLETED MATCH STORE & 90-DAY HISTORY PIPELINE
 // =========================================================================
 
 export interface VerifiedHistorySyncResult {
   records: PredictionHistoryRecord[];
+  matchSamples: CompletedMatchSample[];
   windowDays: number;
   windowStartDate: string;
   windowEndDate: string;
@@ -532,23 +673,49 @@ export interface VerifiedHistorySyncResult {
   durationMs: number;
 }
 
+interface CachedMatchdayEntry {
+  records: PredictionHistoryRecord[];
+  samples: CompletedMatchSample[];
+}
+
 /**
  * Immutable per-matchday cache keyed by `${leagueId}:${YYYY-MM-DD}`.
  * Once a past matchday (< yesterday UTC) is finalized, its ESPN scores never change,
  * so incremental refreshes only re-query the last 2 UTC calendar days.
  */
-const COMPLETED_MATCHDAY_CACHE = new Map<string, PredictionHistoryRecord[]>();
+const COMPLETED_MATCHDAY_CACHE = new Map<string, CachedMatchdayEntry>();
+
+/**
+ * Upgrades active upcoming fixtures with fitted Time-Weighted Dixon-Coles MLE probabilities
+ * while keeping static-v1 fallback for any league without a converged model.
+ */
+export function applyAdaptiveModelToFixtures(
+  fixtures: Fixture[],
+  liveLeagueModels: Record<string, LeagueDixonColesModel>
+): Fixture[] {
+  return fixtures.map((f) => {
+    const model = liveLeagueModels[f.leagueId];
+    if (!model || !model.converged || model.matchCount < 20) {
+      return f;
+    }
+    const updatedMetrics = computeMatchMetrics(f.homeTeam, f.awayTeam, f.h2h, f.weekendNumber, model, f.marketOdds);
+    return {
+      ...f,
+      metrics: updatedMetrics
+    };
+  });
+}
 
 /**
  * Evaluates a single verified completed ESPN event into an audited PredictionHistoryRecord
- * graded strictly on the Dixon-Coles highest-confidence Top Model Pick.
+ * and a raw CompletedMatchSample for Dixon-Coles MLE fitting and walk-forward evaluation.
  */
-function buildVerifiedHistoryRecord(
+function buildVerifiedHistoryEntry(
   evt: EspnEvent,
   leagueConfig: VerifiedLeagueConfig,
   windowStartDate: string,
   windowEndDate: string
-): PredictionHistoryRecord | null {
+): { record: PredictionHistoryRecord; sample: CompletedMatchSample } | null {
   if (!evt || !evt.id || !evt.date) return null;
 
   const comp = evt.competitions?.[0];
@@ -632,7 +799,7 @@ function buildVerifiedHistoryRecord(
     `${outcome === 'WON' ? 'landed' : 'missed'} on official FT ${actualScore}. ` +
     (bestPick?.reasoning ? bestPick.reasoning : '');
 
-  return {
+  const record: PredictionHistoryRecord = {
     id: `espn_hist_${leagueConfig.leagueId}_${evt.id}`,
     fixtureId: `verified_${leagueConfig.leagueId}_${evt.id}`,
     date: matchDate,
@@ -664,6 +831,7 @@ function buildVerifiedHistoryRecord(
     payoutUnits,
     analysisNote: analysisNote.trim(),
     isModelPick: true,
+    modelVersion: 'static-v1',
     loggedAt: rawDate.toISOString(),
     verification: {
       source: 'Official ESPN Scoreboard API',
@@ -671,6 +839,26 @@ function buildVerifiedHistoryRecord(
       verifiedAt
     }
   };
+
+  const sample: CompletedMatchSample = {
+    eventId: String(evt.id),
+    date: matchDate,
+    timestampMs: rawDate.getTime(),
+    leagueId: leagueConfig.leagueId,
+    leagueName: leagueConfig.name,
+    homeTeamId: homeTeam.id,
+    homeEspnTeamId: homeComp.team.id ? String(homeComp.team.id) : undefined,
+    homeTeamName: homeTeam.name,
+    awayTeamId: awayTeam.id,
+    awayEspnTeamId: awayComp.team.id ? String(awayComp.team.id) : undefined,
+    awayTeamName: awayTeam.name,
+    homeGoals,
+    awayGoals,
+    homeTeamObj: homeTeam,
+    awayTeamObj: awayTeam
+  };
+
+  return { record, sample };
 }
 
 /**
@@ -702,14 +890,14 @@ async function runWithConcurrency<T>(
  * and re-queries only the last 2 UTC calendar days on incremental refreshes.
  */
 export async function fetchVerifiedCompletedHistory90Days(
-  windowDays: number = 90
+  windowDays: number = 180
 ): Promise<VerifiedHistorySyncResult> {
   const startTime = Date.now();
   const windowEndDate = getRelativeDateStr(0); // Today UTC
-  const windowStartDate = getRelativeDateStr(-windowDays); // 90 days ago UTC
+  const windowStartDate = getRelativeDateStr(-windowDays); // Expanded lookback UTC
   const mutableCutoffDate = getRelativeDateStr(-1); // Re-check yesterday & today for newly finished games
 
-  // Prune any stale cached matchdays outside the rolling 90-day window
+  // Prune any stale cached matchdays outside the rolling window
   for (const key of COMPLETED_MATCHDAY_CACHE.keys()) {
     const datePart = key.split(':')[1];
     if (datePart && datePart < windowStartDate) {
@@ -722,8 +910,7 @@ export async function fetchVerifiedCompletedHistory90Days(
   // Step 1: Fetch default scoreboard for all 7 leagues concurrently to read active matchday calendars
   const calendarResults = await Promise.allSettled(
     leagueEntries.map(async (leagueConfig) => {
-      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueConfig.espnCode}/scoreboard`;
-      const data = await fetchJsonWithTimeout(url, 5000);
+      const data = await fetchEspnScoreboardJson(leagueConfig.espnCode, undefined, 5000);
       if (!data) return { leagueConfig, dates: [] as string[] };
 
       const rawCalendar: string[] = data.leagues?.[0]?.calendar || [];
@@ -761,67 +948,67 @@ export async function fetchVerifiedCompletedHistory90Days(
     }
   }
 
-  // Step 3: Fetch pending matchdays via a controlled 16-worker concurrency pool
+  // Step 3: Fetch pending matchdays via a controlled 10-worker concurrency pool
   if (pendingFetches.length > 0) {
     const tasks = pendingFetches.map(({ leagueConfig, dateStr, cacheKey }) => async () => {
       const cleanDate = dateStr.replace(/-/g, '');
-      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueConfig.espnCode}/scoreboard?dates=${cleanDate}`;
-      const data = await fetchJsonWithTimeout(url, 5000);
+      const data = await fetchEspnScoreboardJson(leagueConfig.espnCode, cleanDate, 5000);
       if (!data || !Array.isArray(data.events)) {
         return;
       }
 
       const dayRecords: PredictionHistoryRecord[] = [];
-      let hasUnfinishedEvent = false;
+      const daySamples: CompletedMatchSample[] = [];
 
       for (const evt of data.events as EspnEvent[]) {
-        const comp = evt?.competitions?.[0];
-        const state = (comp?.status?.type?.state || '').toLowerCase();
-        if (state === 'pre' || state === 'in') {
-          hasUnfinishedEvent = true;
-        }
-        const graded = buildVerifiedHistoryRecord(evt, leagueConfig, windowStartDate, windowEndDate);
-        if (graded) {
-          dayRecords.push(graded);
+        const entry = buildVerifiedHistoryEntry(evt, leagueConfig, windowStartDate, windowEndDate);
+        if (entry) {
+          dayRecords.push(entry.record);
+          daySamples.push(entry.sample);
         }
       }
 
-      // Store in cache; finalized past days with no live/upcoming games stay immutable
-      if (dateStr < mutableCutoffDate || !hasUnfinishedEvent) {
-        COMPLETED_MATCHDAY_CACHE.set(cacheKey, dayRecords);
-      } else {
-        // Still store today's finished games transiently (will be re-checked next refresh since dateStr >= mutableCutoffDate)
-        COMPLETED_MATCHDAY_CACHE.set(cacheKey, dayRecords);
-      }
+      COMPLETED_MATCHDAY_CACHE.set(cacheKey, { records: dayRecords, samples: daySamples });
     });
 
-    await runWithConcurrency(tasks, 16);
+    await runWithConcurrency(tasks, 10);
   }
 
-  // Step 4: Assemble deduplicated 90-day ledger sorted newest-first
-  const dedupedByEventId = new Map<string, PredictionHistoryRecord>();
+  // Step 4: Assemble deduplicated ledger sorted newest-first + raw sample store for MLE
+  const dedupedRecords = new Map<string, PredictionHistoryRecord>();
+  const dedupedSamples = new Map<string, CompletedMatchSample>();
+
   for (const key of activeCacheKeys) {
-    const dayRecords = COMPLETED_MATCHDAY_CACHE.get(key);
-    if (!dayRecords) continue;
-    for (const rec of dayRecords) {
+    const dayEntry = COMPLETED_MATCHDAY_CACHE.get(key);
+    if (!dayEntry) continue;
+    for (const rec of dayEntry.records) {
       const eventKey = rec.verification?.sourceEventId || rec.id;
-      if (!dedupedByEventId.has(eventKey)) {
-        dedupedByEventId.set(eventKey, rec);
+      if (!dedupedRecords.has(eventKey)) {
+        dedupedRecords.set(eventKey, rec);
+      }
+    }
+    for (const smp of dayEntry.samples) {
+      if (!dedupedSamples.has(smp.eventId)) {
+        dedupedSamples.set(smp.eventId, smp);
       }
     }
   }
 
-  const records = Array.from(dedupedByEventId.values()).sort(
+  const records = Array.from(dedupedRecords.values()).sort(
     (a, b) => b.date.localeCompare(a.date) || b.loggedAt.localeCompare(a.loggedAt) || b.id.localeCompare(a.id)
+  );
+  const matchSamples = Array.from(dedupedSamples.values()).sort(
+    (a, b) => a.date.localeCompare(b.date) || a.eventId.localeCompare(b.eventId)
   );
 
   const durationMs = Date.now() - startTime;
   console.log(
-    `📊 [VerifiedHistory] Synced ${records.length} completed Top 7 matches (${windowStartDate} to ${windowEndDate}; fetched ${pendingFetches.length} days, cached ${cachedDaysCount} days) in ${durationMs}ms.`
+    `📊 [VerifiedHistory] Synced ${records.length} completed Top 7 matches (${windowStartDate} to ${windowEndDate}; ${windowDays}d store; fetched ${pendingFetches.length} days, cached ${cachedDaysCount} days) in ${durationMs}ms.`
   );
 
   return {
     records,
+    matchSamples,
     windowDays,
     windowStartDate,
     windowEndDate,
@@ -830,4 +1017,5 @@ export async function fetchVerifiedCompletedHistory90Days(
     durationMs
   };
 }
+
 

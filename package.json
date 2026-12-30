@@ -1,7 +1,7 @@
 {
   "name": "footymetrics",
-  "version": "1.0.0",
-  "description": "Verified football match analytics and Dixon-Coles probabilistic forecasting across the Top 7 European leagues.",
+  "version": "2.0.0",
+  "description": "Verified football match analytics, time-weighted Dixon-Coles MLE forecasting, proper scoring rules backtesting, and live sportsbook EV analysis across the Top 7 European leagues.",
   "license": "Apache-2.0",
   "author": {
     "name": "Ikechukwu Mbaliri (@iykrichie)",
@@ -38,6 +38,7 @@
     "recharts": "^3.10.1"
   },
   "devDependencies": {
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.25.0",
@@ -45,6 +46,6 @@
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
     "vite": "^6.2.3",
-    "@types/express": "^4.17.21"
+    "vite-plugin-pwa": "^2.0.0"
   }
 }

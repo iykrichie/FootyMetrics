@@ -11,14 +11,17 @@ authors:
 repository-code: "https://github.com/iykrichie/FootyMetrics"
 url: "https://github.com/iykrichie/FootyMetrics"
 license: Apache-2.0
-version: "1.0.0"
-date-released: "2026-12-12"
+version: "2.0.0"
+date-released: "2026-12-30"
 keywords:
   - football-analytics
   - soccer-predictions
   - dixon-coles
+  - maximum-likelihood-estimation
+  - proper-scoring-rules
+  - temperature-scaling
+  - kelly-criterion
   - poisson-model
-  - monte-carlo
   - verified-fixtures
   - react
   - typescript

@@ -68,6 +68,7 @@ services:
       - NODE_ENV=production
       - PORT=3000
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OWNER_ADMIN_PASSWORD=${OWNER_ADMIN_PASSWORD:-}
     env_file:
       - path: .env
         required: false
@@ -171,36 +172,37 @@ gcloud run deploy footymetrics-app \
   --region us-central1 \
   --allow-unauthenticated \
   --port 3000 \
-  --set-env-vars GEMINI_API_KEY="your_api_key_here"
+  --set-env-vars GEMINI_API_KEY="your_api_key_here",OWNER_ADMIN_PASSWORD="your_strong_owner_password"
 ```
 
 ---
 
-## 🗺️ Production Request & Caching Flow
+## 🗺️ Production Request & Caching Flow (v2.0.0)
 
 ```mermaid
 flowchart LR
     User["Client Browser"] -->|"HTTPS"| Proxy["Nginx / Cloud Run<br/>TLS Termination"]
     Proxy -->|"GET /assets/*"| Assets["Express Static Server<br/>Cache-Control: immutable (1 year)"]
     Proxy -->|"GET /api/*"| Zlib["Native zlib Middleware<br/>Brotli (br) / Gzip Compression"]
-    Zlib --> API["Express API + SWR Headers<br/>(max-age=60..300s)"]
-    API --> Cache["In-Memory Verified TTL Cache<br/>(60s Auto-Refresh Loop)"]
-    Cache -->|"Parallel Sync"| ESPN["Official ESPN API<br/>(Top 7 Leagues)"]
-    API -->|"POST /api/analyze/:id<br/>(Verified-ID Gated)"| Gemini["Gemini Flash SDK<br/>+ Report Cache"]
+    Zlib --> API["Express API + SWR Headers<br/>(max-age=60..300s) + scrypt Admin Auth"]
+    API --> Cache["In-Memory Verified Store<br/>(Active Week + 180d MLE + Snapshots)"]
+    Cache -->|"Dual-Host Failover"| ESPN["Official ESPN API<br/>(Top 7 Leagues + DraftKings Odds)"]
+    API -->|"POST /api/analyze/:id<br/>(Unlocked Verified-ID Gated)"| Gemini["Gemini Flash SDK<br/>+ Report Cache"]
 ```
 
 ### Built-In Production Performance Features
 - **Zero-Dependency API Compression**: `server.ts` natively compresses JSON responses ≥ 1 KB using `node:zlib` Brotli (`br`) or `gzip`, minimizing egress bandwidth even without proxy-level compression.
 - **Immutable Hashed Assets**: Compiled Vite assets under `/assets` are served with `Cache-Control: public, max-age=31536000, immutable`, while `index.html` is served with `no-cache` for safe instant rollouts.
-- **Background TTL Auto-Sync**: A lightweight `unref()`'d 60-second scheduler refreshes verified fixtures automatically whenever the configured cache TTL expires, avoiding cold-request latency spikes.
+- **Background Auto-Sync & Dual-Host Failover**: Active-week TTL and 5-minute completed-match incremental loops run with automatic `site.web.api.espn.com` → `site.api.espn.com` failover and warm-started `dc-mle-v2` refitting.
 
 ---
 
 ## 🔒 Security Best Practices
 
-1. **Keep Secrets Server-Side**: The `GEMINI_API_KEY` is never sent to the client browser. All Gemini requests are executed through `/api/analyze/*` server proxy routes gated by verified fixture IDs.
-2. **CORS & Rate Limiting**: Ensure your reverse proxy or Express middleware restricts unauthorized cross-origin calls and protects sync/AI endpoints from abuse.
-3. **Container Non-Root User**: The production `Dockerfile` runs under `USER node` and disables `X-Powered-By` headers in Express.
+1. **Keep Secrets Server-Side**: `GEMINI_API_KEY` and `OWNER_ADMIN_PASSWORD` are never sent to the client browser. All Gemini calls execute through `/api/analyze/*` server proxy routes gated strictly by verified fixture IDs.
+2. **Owner Admin Protection**: Set `OWNER_ADMIN_PASSWORD` in production secrets (Cloud Run Secrets / `.env`) so the Owner Admin portal does not fall back to first-run setup after container restarts. All admin mutations require a valid 8-hour Bearer session token validated via `requireAdminAuth` and `scrypt` / timing-safe verification.
+3. **CORS & Rate Limiting**: Ensure your reverse proxy or Express middleware restricts unauthorized cross-origin calls and protects sync/AI endpoints from abuse.
+4. **Container Non-Root User**: The production `Dockerfile` runs under `USER node` and disables `X-Powered-By` headers in Express.
 
-> 📘 See **[ARCHITECTURE.md](./ARCHITECTURE.md)** for full system and data-integrity flow diagrams.
+> 📘 See **[ARCHITECTURE.md](./ARCHITECTURE.md)** for full system flow diagrams and **[CHANGELOG.md](../CHANGELOG.md)** for the `v2.0.0` release log.
 

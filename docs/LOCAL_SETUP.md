@@ -81,8 +81,11 @@ PORT=3000
 NODE_ENV=production
 
 # Optional: Google Gemini API Key for deep AI match reports
-# If omitted, FootyMetrics automatically runs in algorithmic model mode
+# If omitted, FootyMetrics automatically runs in deterministic model mode
 GEMINI_API_KEY=your_gemini_api_key_here
+
+# Optional: Custom Site Owner Admin password (overrides first-run /admin_setup creation)
+OWNER_ADMIN_PASSWORD=
 ```
 
 #### Step 3: Build and Launch with Docker Compose
@@ -263,27 +266,43 @@ curl -s "http://localhost:3000/api/teams?leagueId=epl" | head -c 300
 **Validation:**
 - Returns compressed JSON array of Premier League team baseline ratings with `Cache-Control: public, max-age=300, stale-while-revalidate=600`.
 
-> 📘 For full system flow diagrams and architectural design details, see **[ARCHITECTURE.md](./ARCHITECTURE.md)**.
+#### 8. Walk-Forward Model Lab, Retrain & Live DraftKings Odds Test (v2.0.0)
+Verify that the 180-day `dc-mle-v2` engine, walk-forward proper scoring rules, temperature scaling, and live sportsbook Market Edge scanner are operational:
+```bash
+# 1. Inspect out-of-sample RPS, Log-Loss, Brier, ECE, Temperature T & DraftKings EV board
+curl -s http://localhost:3000/api/model/lab | head -c 500
+
+# 2. Trigger a manual half-life refit (valid range: 21–540 days or "auto")
+curl -s -X POST http://localhost:3000/api/model/retrain \
+  -H "Content-Type: application/json" \
+  -d '{"halfLifeDays":"auto"}' | head -c 300
+
+# 3. Verify out-of-range halfLifeDays returns HTTP 400
+curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:3000/api/model/retrain \
+  -H "Content-Type: application/json" \
+  -d '{"halfLifeDays":999}'
+```
+
+> 📘 For full system flow diagrams and architectural design details, see **[ARCHITECTURE.md](./ARCHITECTURE.md)** and **[CHANGELOG.md](../CHANGELOG.md)**.
 
 ---
 
-### Interactive Browser UI Test Checklist
+### Interactive Browser UI Test Checklist (v2.0.0)
 
 Open `http://localhost:3000` in Google Chrome, Safari, or Firefox and verify:
 
-1. **Header Badges**:
-   - Confirm the green indicator **"Poisson v2.4"** is visible.
-   - Confirm the green **"Verified Fixtures Only"** shield badge is displayed.
-2. **Top High-Confidence Showcase**:
-   - The top cards highlight highest win-probability picks with Dixon-Coles expected scorelines and probabilities.
-3. **Table & Grid View Toggle**:
-   - Switch between **Table View** and **Grid View** using the top-right toggle buttons.
-4. **League Filters**:
-   - Filter by **Premier League**, **La Liga**, **Bundesliga**, **Serie A**, **Ligue 1**, **Eredivisie**, and **Liga Portugal**.
-   - Confirm each team displays its real logo badge, national flag, and verification chip with source event ID tooltip.
-5. **Match Tactical Modal**:
-   - Click on any match to open the **AI Match Intelligence Modal**.
-   - Verify that probabilities (1X2, Over/Under, BTTS), Poisson matrix heatmaps, team comparison radars, and key tactical factors render cleanly.
+1. **Top Weekly Match Outlook & Verified Slate**:
+   - Confirm the active Monday–Sunday matchweek dates, daily match counts, and verified fixture badges render cleanly across the Top 7 European leagues.
+2. **Table & Grid View Toggle + CSV Export**:
+   - Switch between **Table View** and **Grid View**, test instant deferred search and league filters, and click **Export CSV** to download the filtered Monday–Sunday predicted slate.
+3. **Unlocked AI Match Analysis & Live Sportsbook Odds**:
+   - Click any upcoming match to open **Match Analysis Modal**; confirm **AI Report** is unlocked without a VIP gate.
+   - Open **Markets & Picks** on a fixture with live DraftKings lines and verify **Live Market Odds vs. Calibrated Model** (decimal odds, overround %, EV %, and Quarter-Kelly sizing when `EV >= +5.0%`).
+4. **Footer Model Lab (`dc-mle-v2`)**:
+   - Click **Model Lab** in the Footer and inspect all 5 tabs: **Calibration & Decay**, **Market Edge (EV)**, **League Breakdown** (including per-league Ridge λ), **Team Ratings**, and **Snapshot Audit**.
+   - Test switching half-life presets (`Auto-tuned`, `90d`–`450d`) and clicking **Refit Model**.
+5. **Owner Admin Setup (`/admin_setup`)**:
+   - Click **Owner Admin** in the Footer; verify no default password is displayed and first-run custom password creation (or `OWNER_ADMIN_PASSWORD` login) works cleanly.
 6. **Dark / Light Mode**:
    - Toggle the theme icon in the top header to ensure high-contrast legibility across both themes.
 

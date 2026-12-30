@@ -12,11 +12,17 @@ import {
   H2HSummary,
   HistoricalTrendContext,
   InfluencingFactors,
+  MarketOddsSnapshot,
   MarketPredictionItem,
   MatchMetrics,
   RecommendedBet,
   Team
 } from '../types';
+import {
+  evaluateFixtureMarketValue,
+  LeagueDixonColesModel,
+  predictWithDixonColesModel
+} from './dixonColesMle';
 
 // Precomputed factorial lookup table (0! through 12!) for O(1) Poisson evaluation
 const FACTORIAL_LUT = [1, 1, 2, 6, 24, 120, 720, 5040, 40320, 362880, 3628800, 39916800, 479001600];
@@ -424,8 +430,138 @@ export function computeMatchMetrics(
   homeTeam: Team,
   awayTeam: Team,
   h2h?: H2HSummary,
-  weekendNumber: 1 | 2 | 3 = 1
+  weekendNumber: 1 | 2 | 3 = 1,
+  leagueModel?: LeagueDixonColesModel | null,
+  marketOdds?: MarketOddsSnapshot | null
 ): MatchMetrics {
+  // Adaptive Time-Weighted Dixon-Coles MLE path (dc-mle-v2)
+  if (leagueModel && leagueModel.converged && leagueModel.matchCount >= 20) {
+    const pred = predictWithDixonColesModel(
+      leagueModel,
+      homeTeam.name,
+      awayTeam.name,
+      homeTeam.espnTeamId,
+      awayTeam.espnTeamId
+    );
+    const hwPct = Math.round(pred.homeWinProb * 100);
+    const drPct = Math.round(pred.drawProb * 100);
+    const awPct = Math.max(0, 100 - hwPct - drPct);
+
+    const probabilitySpread = Math.abs(hwPct - awPct);
+    const sampleQuality = Math.min(1, Math.min(pred.effectiveHomeMatches, pred.effectiveAwayMatches) / 10);
+    const rawConfidence = Math.min(
+      94,
+      Math.max(48, Math.round(48 + probabilitySpread * 0.38 + sampleQuality * 8))
+    );
+
+    let uncertainty: 'Low' | 'Medium' | 'High' = 'Low';
+    if (sampleQuality < 0.45 || rawConfidence < 62) uncertainty = 'High';
+    else if (sampleQuality < 0.75 || rawConfidence < 76) uncertainty = 'Medium';
+
+    const factors: ContributingFactor[] = [
+      {
+        factor: 'Time-Weighted Attack Balance (α)',
+        weight: 0.34,
+        direction: pred.alphaHome > pred.alphaAway ? 'home' : pred.alphaAway > pred.alphaHome ? 'away' : 'neutral',
+        category: 'historical',
+        description: `MLE attack strength: ${homeTeam.shortName} (${pred.alphaHome >= 0 ? '+' : ''}${pred.alphaHome.toFixed(2)}) vs ${awayTeam.shortName} (${pred.alphaAway >= 0 ? '+' : ''}${pred.alphaAway.toFixed(2)}).`
+      },
+      {
+        factor: 'Time-Weighted Defense Strength (β)',
+        weight: 0.31,
+        direction: pred.betaHome > pred.betaAway ? 'home' : pred.betaAway > pred.betaHome ? 'away' : 'neutral',
+        category: 'tactical',
+        description: `MLE defensive solidity: ${homeTeam.shortName} (${pred.betaHome >= 0 ? '+' : ''}${pred.betaHome.toFixed(2)}) vs ${awayTeam.shortName} (${pred.betaAway >= 0 ? '+' : ''}${pred.betaAway.toFixed(2)}).`
+      },
+      {
+        factor: 'Fitted League Home Advantage (γ)',
+        weight: 0.19,
+        direction: 'home',
+        category: 'historical',
+        description: `${leagueModel.leagueName} home scoring multiplier estimated at ${Math.exp(pred.gamma).toFixed(2)}x (ρ = ${pred.rho.toFixed(3)}).`
+      },
+      {
+        factor: 'Effective Weighted Sample Size',
+        weight: 0.16,
+        direction: 'neutral',
+        category: 'historical',
+        description: `Fitted with ${leagueModel.halfLifeDays}-day half-life decay (${pred.effectiveHomeMatches.toFixed(1)} vs ${pred.effectiveAwayMatches.toFixed(1)} effective matches; L2 shrinkage applied).`
+      }
+    ];
+
+    const detailedMarkets = buildDetailedMarketPredictions(
+      hwPct,
+      drPct,
+      awPct,
+      pred.over1_5Prob,
+      pred.over2_5Prob,
+      pred.over3_5Prob,
+      pred.bttsProb,
+      homeTeam,
+      awayTeam,
+      rawConfidence
+    );
+
+    const historicalContext: HistoricalTrendContext = {
+      rollingMonthsAnalyzed: 6,
+      sampleMatchesCount: leagueModel.matchCount,
+      homeTeamXgTrend6Mo: Number(pred.alphaHome.toFixed(2)),
+      awayTeamXgTrend6Mo: Number(pred.alphaAway.toFixed(2)),
+      homeDefensiveTrend6Mo: pred.betaHome > 0.12 ? 'Improving' : pred.betaHome < -0.12 ? 'Declining' : 'Stable',
+      awayDefensiveTrend6Mo: pred.betaAway > 0.12 ? 'Improving' : pred.betaAway < -0.12 ? 'Declining' : 'Stable',
+      forecastHorizon: (`Week +${weekendNumber}` as 'Week +1' | 'Week +2' | 'Week +3')
+    };
+
+    const over2_5Pct = Math.round(pred.over2_5Prob * 100);
+    const valueOpportunities = evaluateFixtureMarketValue(
+      homeTeam.name,
+      awayTeam.name,
+      {
+        homeWinProbPct: hwPct,
+        drawProbPct: drPct,
+        awayWinProbPct: awPct,
+        over2_5ProbPct: over2_5Pct
+      },
+      marketOdds
+    );
+
+    return {
+      homeWinProb: hwPct,
+      drawProb: drPct,
+      awayWinProb: awPct,
+      homeExpectedGoals: pred.homeExpectedGoals,
+      awayExpectedGoals: pred.awayExpectedGoals,
+      over1_5Prob: Math.round(pred.over1_5Prob * 100),
+      over2_5Prob: over2_5Pct,
+      over3_5Prob: Math.round(pred.over3_5Prob * 100),
+      bttsProb: Math.round(pred.bttsProb * 100),
+      cleanSheetHomeProb: Math.round(pred.cleanSheetHomeProb * 100),
+      cleanSheetAwayProb: Math.round(pred.cleanSheetAwayProb * 100),
+      confidenceScore: rawConfidence,
+      confidenceInterval: `± ${(5.6 - sampleQuality * 1.8).toFixed(1)}%`,
+      modelUncertainty: uncertainty,
+      topFactors: factors,
+      historicalContext,
+      detailedMarkets,
+      valueOpportunities: valueOpportunities.length > 0 ? valueOpportunities : undefined,
+      modelMeta: {
+        modelVersion: 'dc-mle-v2',
+        halfLifeDays: leagueModel.halfLifeDays,
+        temperatureScale: Number(pred.temperatureScale.toFixed(2)),
+        leagueRidgeLambda: pred.ridgeLambda,
+        effectiveHomeMatches: pred.effectiveHomeMatches,
+        effectiveAwayMatches: pred.effectiveAwayMatches,
+        homeAttackAlpha: Number(pred.alphaHome.toFixed(3)),
+        homeDefenseBeta: Number(pred.betaHome.toFixed(3)),
+        awayAttackAlpha: Number(pred.alphaAway.toFixed(3)),
+        awayDefenseBeta: Number(pred.betaAway.toFixed(3)),
+        leagueHomeAdvantageGamma: Number(pred.gamma.toFixed(3)),
+        leagueRho: Number(pred.rho.toFixed(3))
+      }
+    };
+  }
+
+  // Legacy Static Baseline path (static-v1)
   // Baseline League Average Goals per match = 1.35 per team (2.70 total)
   const leagueAvgHomeXg = 1.45;
   const leagueAvgAwayXg = 1.25;
@@ -622,6 +758,19 @@ export function computeMatchMetrics(
     rawConfidence
   );
 
+  const staticOver2_5Pct = Math.round(over2_5Prob * 100);
+  const staticValueOpportunities = evaluateFixtureMarketValue(
+    homeTeam.name,
+    awayTeam.name,
+    {
+      homeWinProbPct: hwPct,
+      drawProbPct: drPct,
+      awayWinProbPct: awPct,
+      over2_5ProbPct: staticOver2_5Pct
+    },
+    marketOdds
+  );
+
   return {
     homeWinProb: hwPct,
     drawProb: drPct,
@@ -629,7 +778,7 @@ export function computeMatchMetrics(
     homeExpectedGoals,
     awayExpectedGoals,
     over1_5Prob: Math.round(over1_5Prob * 100),
-    over2_5Prob: Math.round(over2_5Prob * 100),
+    over2_5Prob: staticOver2_5Pct,
     over3_5Prob: Math.round(over3_5Prob * 100),
     bttsProb: Math.round(bttsProb * 100),
     cleanSheetHomeProb: Math.round(cleanSheetHomeProb * 100),
@@ -639,7 +788,11 @@ export function computeMatchMetrics(
     modelUncertainty: uncertainty,
     topFactors: factors,
     historicalContext,
-    detailedMarkets
+    detailedMarkets,
+    valueOpportunities: staticValueOpportunities.length > 0 ? staticValueOpportunities : undefined,
+    modelMeta: {
+      modelVersion: 'static-v1'
+    }
   };
 }
 

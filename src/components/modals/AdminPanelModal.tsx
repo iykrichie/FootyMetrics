@@ -6,8 +6,8 @@
  * Original Repository: https://github.com/iykrichie/FootyMetrics
  */
 
-import React, { useState, useEffect } from 'react';
-import { AdBannerSlot, CacheOptimizationStats, SiteAdminSettings } from '../../types';
+import React, { useState, useEffect, useCallback } from 'react';
+import { CacheOptimizationStats, SiteAdminSettings } from '../../types';
 import {
   Shield,
   X,
@@ -20,13 +20,12 @@ import {
   CheckCircle2,
   Trash2,
   Eye,
-  MousePointer,
-  AlertTriangle,
+  EyeOff,
   Cpu,
   Save,
-  Radio,
-  ExternalLink,
-  Bot
+  Bot,
+  KeyRound,
+  LogOut
 } from 'lucide-react';
 
 interface AdminPanelModalProps {
@@ -35,10 +34,27 @@ interface AdminPanelModalProps {
   onSettingsUpdated?: () => void;
 }
 
+type AuthSource = 'env' | 'claimed' | 'unconfigured';
+
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClose, onSettingsUpdated }) => {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
-  const [passkeyInput, setPasskeyInput] = useState<string>('');
-  const [passkeyError, setPasskeyError] = useState<string>('');
+  // Session token is kept strictly in React memory (never localStorage/sessionStorage)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [authSource, setAuthSource] = useState<AuthSource | null>(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(false);
+  const [isSubmittingAuth, setIsSubmittingAuth] = useState<boolean>(false);
+
+  const [passwordInput, setPasswordInput] = useState<string>('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState<string>('');
+  const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string>('');
+
+  // Change-password state inside Site Features & Flags tab
+  const [currentPwInput, setCurrentPwInput] = useState<string>('');
+  const [newPwInput, setNewPwInput] = useState<string>('');
+  const [confirmNewPwInput, setConfirmNewPwInput] = useState<string>('');
+  const [pwChangeMsg, setPwChangeMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isChangingPw, setIsChangingPw] = useState<boolean>(false);
+
   const [activeTab, setActiveTab] = useState<'ads' | 'cache' | 'system' | 'reports'>('ads');
 
   const [settings, setSettings] = useState<SiteAdminSettings | null>(null);
@@ -47,59 +63,239 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string>('');
 
-  // Fetch Admin Data
-  const fetchAdminData = () => {
-    setIsLoading(true);
-    fetch('/api/admin/settings')
+  const isAuthenticated = Boolean(adminToken);
+
+  const checkAuthStatus = useCallback(() => {
+    setIsCheckingAuth(true);
+    fetch('/api/admin/auth/status')
       .then((res) => res.json())
       .then((data) => {
-        if (data.settings) setSettings(data.settings);
-        if (data.stats) setStats(data.stats);
-        if (data.cachedReports) setCachedReports(data.cachedReports);
-        setIsLoading(false);
+        setAuthSource(data.source || 'unconfigured');
+        setIsCheckingAuth(false);
       })
-      .catch((err) => {
-        console.error('Failed to load admin settings:', err);
-        setIsLoading(false);
+      .catch(() => {
+        setAuthSource('unconfigured');
+        setIsCheckingAuth(false);
       });
-  };
+  }, []);
+
+  // Fetch authenticated Owner Admin dashboard data
+  const fetchAdminData = useCallback(
+    (tokenOverride?: string) => {
+      const token = tokenOverride || adminToken;
+      if (!token) return;
+      setIsLoading(true);
+      fetch('/api/admin/dashboard', {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+        .then(async (res) => {
+          if (res.status === 401) {
+            setAdminToken(null);
+            setAuthError('Your admin session expired. Please sign in again.');
+            checkAuthStatus();
+            return null;
+          }
+          return res.json();
+        })
+        .then((data) => {
+          if (data) {
+            if (data.settings) setSettings(data.settings);
+            if (data.stats) setStats(data.stats);
+            if (data.cachedReports) setCachedReports(data.cachedReports);
+            if (data.authSource) setAuthSource(data.authSource);
+          }
+          setIsLoading(false);
+        })
+        .catch((err) => {
+          console.error('Failed to load admin dashboard:', err);
+          setIsLoading(false);
+        });
+    },
+    [adminToken, checkAuthStatus]
+  );
 
   useEffect(() => {
-    if (isOpen && isAuthenticated) {
+    if (!isOpen) return;
+    if (adminToken) {
       fetchAdminData();
+    } else {
+      setAuthError('');
+      checkAuthStatus();
     }
-  }, [isOpen, isAuthenticated]);
+  }, [isOpen, adminToken, fetchAdminData, checkAuthStatus]);
 
   if (!isOpen) return null;
 
-  // Passkey Verification
-  const handleLogin = (e: React.FormEvent) => {
+  // First-run Owner Admin password creation
+  const handleSetupPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (passkeyInput === 'admin123' || passkeyInput.trim().toLowerCase() === 'admin') {
-      setIsAuthenticated(true);
-      setPasskeyError('');
-    } else {
-      setPasskeyError('Invalid passkey. Default owner key: admin123');
+    setAuthError('');
+
+    if (passwordInput.length < 8) {
+      setAuthError('Please choose a password of at least 8 characters.');
+      return;
+    }
+    if (passwordInput !== confirmPasswordInput) {
+      setAuthError('Passwords do not match.');
+      return;
+    }
+
+    setIsSubmittingAuth(true);
+    try {
+      const res = await fetch('/api/admin/auth/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          password: passwordInput,
+          confirmPassword: confirmPasswordInput
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.token) {
+        setAuthError(data.error || 'Could not save owner password.');
+        if (res.status === 409) checkAuthStatus();
+      } else {
+        setAdminToken(data.token);
+        setAuthSource(data.source || 'claimed');
+        setPasswordInput('');
+        setConfirmPasswordInput('');
+        fetchAdminData(data.token);
+      }
+    } catch {
+      setAuthError('Unable to reach server. Please try again.');
+    } finally {
+      setIsSubmittingAuth(false);
     }
   };
 
-  const handleQuickDemoUnlock = () => {
-    setIsAuthenticated(true);
-    setPasskeyError('');
+  // Server-verified Owner Admin sign in
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+
+    if (!passwordInput) {
+      setAuthError('Please enter your owner password.');
+      return;
+    }
+
+    setIsSubmittingAuth(true);
+    try {
+      const res = await fetch('/api/admin/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passwordInput })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.token) {
+        setAuthError(data.error || 'Invalid owner password.');
+        if (data.needsSetup) {
+          setAuthSource('unconfigured');
+        }
+      } else {
+        setAdminToken(data.token);
+        setAuthSource(data.source || authSource);
+        setPasswordInput('');
+        fetchAdminData(data.token);
+      }
+    } catch {
+      setAuthError('Unable to reach server. Please try again.');
+    } finally {
+      setIsSubmittingAuth(false);
+    }
+  };
+
+  // Sign Out
+  const handleSignOut = async () => {
+    if (adminToken) {
+      await fetch('/api/admin/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      }).catch(() => {});
+    }
+    setAdminToken(null);
+    setSettings(null);
+    setStats(null);
+    setCachedReports([]);
+    setPasswordInput('');
+    setConfirmPasswordInput('');
+    setAuthError('');
+    checkAuthStatus();
+  };
+
+  // Change Owner Password
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken) return;
+    setPwChangeMsg(null);
+
+    if (newPwInput.length < 8) {
+      setPwChangeMsg({ type: 'error', text: 'New password must be at least 8 characters.' });
+      return;
+    }
+    if (newPwInput !== confirmNewPwInput) {
+      setPwChangeMsg({ type: 'error', text: 'New passwords do not match.' });
+      return;
+    }
+
+    setIsChangingPw(true);
+    try {
+      const res = await fetch('/api/admin/auth/change-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`
+        },
+        body: JSON.stringify({
+          currentPassword: currentPwInput,
+          newPassword: newPwInput,
+          confirmPassword: confirmNewPwInput
+        })
+      });
+      const data = await res.json();
+      if (res.status === 401 && data.error?.toLowerCase().includes('session')) {
+        setAdminToken(null);
+        setAuthError('Your admin session expired. Please sign in again.');
+        return;
+      }
+      if (!res.ok) {
+        setPwChangeMsg({ type: 'error', text: data.error || 'Could not update password.' });
+      } else {
+        if (data.token) setAdminToken(data.token);
+        setCurrentPwInput('');
+        setNewPwInput('');
+        setConfirmNewPwInput('');
+        setPwChangeMsg({ type: 'success', text: 'Owner password updated successfully.' });
+      }
+    } catch {
+      setPwChangeMsg({ type: 'error', text: 'Unable to reach server. Please try again.' });
+    } finally {
+      setIsChangingPw(false);
+    }
   };
 
   // Save Settings
   const handleSaveSettings = () => {
-    if (!settings) return;
+    if (!settings || !adminToken) return;
     setIsLoading(true);
     fetch('/api/admin/settings', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
       body: JSON.stringify(settings)
     })
-      .then((res) => res.json())
+      .then((res) => {
+        if (res.status === 401) {
+          setAdminToken(null);
+          setAuthError('Your admin session expired. Please sign in again.');
+          return null;
+        }
+        return res.json();
+      })
       .then((data) => {
         setIsLoading(false);
+        if (!data) return;
         setSaveSuccessMsg('Site owner configuration saved successfully!');
         setTimeout(() => setSaveSuccessMsg(''), 3000);
         if (onSettingsUpdated) onSettingsUpdated();
@@ -112,13 +308,25 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
 
   // Cache Clear Handlers
   const handleClearCache = (target: 'all' | 'ai' | 'fixtures') => {
+    if (!adminToken) return;
     fetch('/api/admin/clear-cache', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
       body: JSON.stringify({ target })
     })
-      .then((res) => res.json())
-      .then(() => {
+      .then((res) => {
+        if (res.status === 401) {
+          setAdminToken(null);
+          setAuthError('Your admin session expired. Please sign in again.');
+          return null;
+        }
+        return res.json();
+      })
+      .then((data) => {
+        if (!data) return;
         fetchAdminData();
         setSaveSuccessMsg(`Cache cleared: ${target.toUpperCase()}`);
         setTimeout(() => setSaveSuccessMsg(''), 3000);
@@ -141,76 +349,169 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in overflow-y-auto">
       <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-5xl shadow-2xl text-slate-100 overflow-hidden my-8 max-h-[90vh] flex flex-col">
-        
+
         {/* Header Bar */}
-        <div className="px-6 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 to-emerald-500 flex items-center justify-center text-slate-950 font-black text-xl shadow-lg">
+        <div className="px-6 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between shrink-0 gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 to-emerald-500 flex items-center justify-center text-slate-950 font-black text-xl shadow-lg shrink-0">
               <Shield className="w-5 h-5 stroke-[2.5]" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="font-extrabold text-lg text-white tracking-tight">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="font-extrabold text-base sm:text-lg text-white tracking-tight truncate">
                   Site Owner Control Center & Revenue Portal
                 </h2>
                 <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded-full">
                   ADMIN ONLY
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 truncate">
                 Manage vertical ad slots, optimize Gemini API cost reduction, and control cache persistence
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {isAuthenticated && (
+              <button
+                onClick={handleSignOut}
+                className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 border border-slate-700 transition flex items-center gap-1.5"
+                title="Sign out of Owner Admin"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Sign Out</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition"
+              aria-label="Close Owner Admin Portal"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        {/* LOGIN SCREEN IF NOT AUTHENTICATED */}
+        {/* AUTHENTICATION / FIRST-RUN SETUP SCREEN */}
         {!isAuthenticated ? (
-          <div className="p-8 sm:p-12 flex flex-col items-center justify-center text-center space-y-6 max-w-md mx-auto my-auto">
+          <div className="p-8 sm:p-12 flex flex-col items-center justify-center text-center space-y-6 max-w-md mx-auto my-auto w-full">
             <div className="w-16 h-16 rounded-2xl bg-slate-800 flex items-center justify-center text-amber-400 border border-slate-700 shadow-inner">
-              <Lock className="w-8 h-8" />
-            </div>
-            <div>
-              <h3 className="text-xl font-bold text-white">Authentication Required</h3>
-              <p className="text-xs text-slate-400 mt-1">
-                Enter your site owner security key to access the monetization & API management dashboard.
-              </p>
+              {authSource === 'unconfigured' ? (
+                <KeyRound className="w-8 h-8" />
+              ) : (
+                <Lock className="w-8 h-8" />
+              )}
             </div>
 
-            <form onSubmit={handleLogin} className="w-full space-y-4">
-              <div>
-                <input
-                  type="password"
-                  placeholder="Enter Passkey (Default: admin123)"
-                  value={passkeyInput}
-                  onChange={(e) => setPasskeyInput(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono text-center text-sm focus:outline-none focus:border-amber-500"
-                />
-                {passkeyError && <p className="text-xs text-rose-400 font-semibold mt-2">{passkeyError}</p>}
+            {isCheckingAuth || authSource === null ? (
+              <div className="space-y-2 py-4">
+                <p className="text-sm font-semibold text-slate-300">Checking owner access status...</p>
               </div>
+            ) : authSource === 'unconfigured' ? (
+              <>
+                <div>
+                  <h3 className="text-xl font-bold text-white">Create Your Owner Password</h3>
+                  <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                    Set a private password of your choosing to lock the Site Owner Control Center. For permanent persistence across restarts, you can also set{' '}
+                    <code className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[11px]">OWNER_ADMIN_PASSWORD</code>{' '}
+                    in Secrets.
+                  </p>
+                </div>
 
-              <button
-                type="submit"
-                className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm rounded-xl transition shadow-lg shadow-amber-500/20"
-              >
-                Unlock Site Owner Dashboard
-              </button>
-            </form>
+                <form onSubmit={handleSetupPassword} className="w-full space-y-3.5 text-left">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                      New Owner Password
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        placeholder="At least 8 characters"
+                        value={passwordInput}
+                        onChange={(e) => setPasswordInput(e.target.value)}
+                        autoComplete="new-password"
+                        className="w-full px-4 py-3 pr-11 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-amber-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 transition"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
 
-            <div className="pt-2 border-t border-slate-800/80 w-full">
-              <button
-                onClick={handleQuickDemoUnlock}
-                className="text-xs text-emerald-400 hover:text-emerald-300 underline font-semibold flex items-center justify-center gap-1 mx-auto"
-              >
-                <Zap className="w-3.5 h-3.5" /> Instant Demo Access as Site Owner
-              </button>
-            </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                      Confirm Owner Password
+                    </label>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      placeholder="Re-enter your password"
+                      value={confirmPasswordInput}
+                      onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                      autoComplete="new-password"
+                      className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  {authError && (
+                    <p className="text-xs text-rose-400 font-semibold text-center">{authError}</p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isSubmittingAuth}
+                    className="w-full py-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold text-sm rounded-xl transition shadow-lg shadow-amber-500/20"
+                  >
+                    {isSubmittingAuth ? 'Saving Password...' : 'Set Owner Password & Unlock'}
+                  </button>
+                </form>
+              </>
+            ) : (
+              <>
+                <div>
+                  <h3 className="text-xl font-bold text-white">Owner Authentication Required</h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Enter your owner password to access the monetization & API management dashboard.
+                  </p>
+                </div>
+
+                <form onSubmit={handleLogin} className="w-full space-y-4">
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      placeholder="Enter your owner password"
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      autoComplete="current-password"
+                      className="w-full px-4 py-3 pr-11 rounded-xl bg-slate-950 border border-slate-700 text-white text-center text-sm focus:outline-none focus:border-amber-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 transition"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  {authError && (
+                    <p className="text-xs text-rose-400 font-semibold">{authError}</p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isSubmittingAuth}
+                    className="w-full py-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold text-sm rounded-xl transition shadow-lg shadow-amber-500/20"
+                  >
+                    {isSubmittingAuth ? 'Verifying...' : 'Unlock Site Owner Dashboard'}
+                  </button>
+                </form>
+              </>
+            )}
           </div>
         ) : (
           /* AUTHENTICATED ADMIN DASHBOARD */
@@ -781,6 +1082,87 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({ isOpen, onClos
                   >
                     <Save className="w-4 h-4" /> Apply System Changes
                   </button>
+                </div>
+
+                {/* Owner Admin Password Management */}
+                <div className="p-5 bg-slate-950 rounded-2xl border border-slate-800 space-y-4">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h4 className="font-bold text-sm text-white flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-amber-400" /> Owner Admin Password
+                    </h4>
+                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-slate-300">
+                      {authSource === 'env' ? 'Managed via Environment Secret' : 'Custom Owner Password'}
+                    </span>
+                  </div>
+
+                  {authSource === 'env' ? (
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      Your Owner Admin password is controlled by the{' '}
+                      <code className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 font-mono text-[11px]">OWNER_ADMIN_PASSWORD</code>{' '}
+                      environment secret. To change it, update that secret in Settings &rarr; Secrets and restart the server.
+                    </p>
+                  ) : (
+                    <form onSubmit={handleChangePassword} className="space-y-3 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="font-bold text-slate-400 block mb-1">Current Password</label>
+                          <input
+                            type="password"
+                            value={currentPwInput}
+                            onChange={(e) => setCurrentPwInput(e.target.value)}
+                            autoComplete="current-password"
+                            placeholder="Current password"
+                            className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-bold text-slate-400 block mb-1">New Password</label>
+                          <input
+                            type="password"
+                            value={newPwInput}
+                            onChange={(e) => setNewPwInput(e.target.value)}
+                            autoComplete="new-password"
+                            placeholder="Min. 8 characters"
+                            className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-bold text-slate-400 block mb-1">Confirm New Password</label>
+                          <input
+                            type="password"
+                            value={confirmNewPwInput}
+                            onChange={(e) => setConfirmNewPwInput(e.target.value)}
+                            autoComplete="new-password"
+                            placeholder="Re-enter new password"
+                            className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                          />
+                        </div>
+                      </div>
+
+                      {pwChangeMsg && (
+                        <p
+                          className={`text-xs font-semibold ${
+                            pwChangeMsg.type === 'success' ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {pwChangeMsg.text}
+                        </p>
+                      )}
+
+                      <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
+                        <p className="text-[11px] text-slate-400">
+                          Tip: Set <code className="font-mono text-slate-300">OWNER_ADMIN_PASSWORD</code> in Settings &rarr; Secrets to keep your password across server restarts.
+                        </p>
+                        <button
+                          type="submit"
+                          disabled={isChangingPw}
+                          className="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 border border-slate-700 text-white font-bold rounded-xl transition"
+                        >
+                          {isChangingPw ? 'Updating...' : 'Update Owner Password'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
               </div>
             )}

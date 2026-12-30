@@ -15,14 +15,14 @@ flowchart LR
 
 ## 🎯 1. Scope Reduction: Full App vs. Light Version
 
-| Capability | Full Version (`FootyMetrics`) | Light Version (`FootyMetrics Lite`) |
+| Capability | Full Version (`FootyMetrics v2.0.0`) | Light Version (`FootyMetrics Lite`) |
 |---|---|---|
-| **Leagues & Data Integrity** | Top 7 European leagues via parallel ESPN API + full team/H2H telemetry | **Keep**: Top 7 leagues via parallel ESPN API + compact team ratings lookup (~140 teams JSON) with **Strict Verified-Only** rule |
-| **Math Engine** | Dixon-Coles (O(1) LUT) + 10k Monte Carlo + Weather/Referee/Injury heuristics | **Simplify**: Exact analytical **Dixon-Coles 7×7 bivariate Poisson matrix** (faster, deterministic, zero Monte Carlo loop overhead) |
-| **AI Match Reports** | Gemini Flash + deep structured schema + cached digest | **Keep (Optional)**: Single `/api/analyze/:id` endpoint using `@google/genai` with clean deterministic fallback if `GEMINI_API_KEY` is absent |
-| **Frontend Views** | 7 tabs (code-split), 16 components, Recharts, Motion animations | **Simplify**: Single-page dashboard with 3 components (`App`, `FixtureCard`, `MatchModal`) using pure Tailwind CSS |
-| **Backend API** | 15+ routes in `server.ts` + zlib compression + SWR caching | **Simplify**: 4 focused routes in `server.ts` (~160 lines) while keeping native `node:zlib` Gzip/Brotli compression |
-| **Removed Modules** | Admin Panel, Ad Banners, VIP Auth, ML Model Lab, Prediction History Ledger, Team Comparison Radar, League Standings Table, In-App Docs Modal | **Cut completely** (can be added back later as lazy plugins if needed) |
+| **Leagues & Data Integrity** | Top 7 European leagues via dual-host ESPN API + 180-day match store + live DraftKings odds | **Keep**: Top 7 leagues via parallel ESPN API + compact team ratings lookup (~140 teams JSON) with **Strict Verified-Only** rule |
+| **Math Engine** | Time-weighted Dixon-Coles MLE (`dc-mle-v2`) + adaptive L2 + walk-forward Temperature Scaling + `+5% EV` / Quarter-Kelly | **Simplify**: Exact analytical **Dixon-Coles 7×7 bivariate Poisson matrix** (static ratings, zero MLE training loop) |
+| **AI Match Reports** | Unlocked Gemini Flash + deep structured schema + cached digest | **Keep (Optional)**: Single `/api/analyze/:id` endpoint using `@google/genai` with clean deterministic fallback if `GEMINI_API_KEY` is absent |
+| **Frontend Views** | Code-split SPA (Dashboard, 90-Day History, Standings, Compare, AI Digest, Footer Model Lab), Recharts, Motion | **Simplify**: Single-page dashboard with 3 components (`App`, `FixtureCard`, `MatchModal`) using pure Tailwind CSS |
+| **Backend API** | 20+ routes in `server.ts` (Model Lab, Retrain, History, `scrypt` Admin Auth) + zlib compression + SWR caching | **Simplify**: 4 focused routes in `server.ts` (~160 lines) while keeping native `node:zlib` Gzip/Brotli compression |
+| **Removed Modules** | Owner Admin Portal, Ad Banners, ML Model Lab & Market Edge Scanner, 90-Day Prediction History Ledger, Team Comparison Radar, League Standings Table, In-App Docs Modal | **Cut completely** (can be added back later as lazy plugins if needed) |
 | **Dependencies** | 11 runtime packages (incl. `recharts`, `motion`) | **Slim down** to 6 runtime packages (`express`, `react`, `react-dom`, `lucide-react`, `@google/genai`, `dotenv`) |
 
 ---

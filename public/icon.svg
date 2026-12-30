@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#064e3b" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#059669" />
+      <stop offset="100%" stop-color="#34d399" />
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed dark slate-to-emerald canvas -->
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <!-- Subtle pitch center-circle & halfway geometry -->
+  <circle cx="256" cy="256" r="154" fill="none" stroke="#10b981" stroke-opacity="0.18" stroke-width="6" />
+  <line x1="96" y1="256" x2="416" y2="256" stroke="#10b981" stroke-opacity="0.14" stroke-width="4" />
+  <!-- Three rising Dixon-Coles probability bars -->
+  <rect x="136" y="274" width="56" height="106" rx="14" fill="#10b981" fill-opacity="0.45" />
+  <rect x="228" y="212" width="56" height="168" rx="14" fill="#10b981" fill-opacity="0.72" />
+  <rect x="320" y="142" width="56" height="238" rx="14" fill="url(#accent)" />
+  <!-- Trend curve linking probability peaks -->
+  <path d="M164 252 L256 188 L348 118" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="164" cy="252" r="12" fill="#ffffff" />
+  <circle cx="256" cy="188" r="12" fill="#ffffff" />
+  <circle cx="348" cy="118" r="16" fill="#34d399" stroke="#ffffff" stroke-width="8" />
+</svg>

@@ -6,10 +6,8 @@
  * Original Repository: https://github.com/iykrichie/FootyMetrics
  */
 
-import { buildFixtureInfluencingFactors, computeMatchMetrics } from '../services/analyticsEngine';
-import { Fixture, H2HSummary, League, ModelPerformanceMetrics, SystemJobLog, Team } from '../types';
-import { TEAMS as COMPREHENSIVE_TEAMS, getSafeTeam } from './teamsData';
-import { getRawFixturesSchedule } from './fixturesSchedule';
+import { H2HSummary, League, ModelPerformanceMetrics, SystemJobLog, Team } from '../types';
+import { TEAMS as COMPREHENSIVE_TEAMS } from './teamsData';
 import { REAL_H2H_DATABASE } from './realH2HData';
 import { LEAGUES as TOP_7_LEAGUES } from './leaguesConfig';
 
@@ -98,61 +96,6 @@ export const MOCK_H2H: Record<string, H2HSummary> = {
     ]
   }
 };
-
-// Generate Fixtures for 3 Weekly Cycles strictly Monday - Sunday:
-// Monday = D0, Sunday = D7
-export function getFixtures(): Fixture[] {
-  const rawFixtures = getRawFixturesSchedule();
-
-  return rawFixtures.map((rf) => {
-    const homeTeam = getSafeTeam(rf.homeTeamId, rf.leagueId);
-    const awayTeam = getSafeTeam(rf.awayTeamId, rf.leagueId);
-    const h2hKey = `${rf.homeTeamId}_${rf.awayTeamId}`;
-    const h2hAltKey = `${rf.awayTeamId}_${rf.homeTeamId}`;
-    const h2h = MOCK_H2H[h2hKey] || MOCK_H2H[h2hAltKey] || {
-      totalMatches: 6,
-      homeWins: 2,
-      awayWins: 2,
-      draws: 2,
-      avgGoals: 2.5,
-      recentMeetings: [
-        {
-          id: `h2h_${rf.id}_1`,
-          date: '2025-12-10',
-          competition: LEAGUES.find(l => l.id === rf.leagueId)?.name || 'League',
-          homeTeamName: homeTeam.name,
-          awayTeamName: awayTeam.name,
-          homeGoals: 1,
-          awayGoals: 1
-        }
-      ]
-    };
-
-    const metrics = computeMatchMetrics(homeTeam, awayTeam, h2h, rf.weekendNumber);
-    const influencingFactors = buildFixtureInfluencingFactors(homeTeam, awayTeam, rf.weekendNumber);
-
-    return {
-      id: rf.id,
-      leagueId: rf.leagueId,
-      weekendNumber: rf.weekendNumber,
-      kickoffDate: rf.kickoffDate,
-      kickoffTime: rf.kickoffTime,
-      venue: rf.venue,
-      referee: rf.referee,
-      round: rf.round,
-      isOfficialFixture: rf.isOfficialFixture,
-      source: rf.source,
-      homeTeamId: rf.homeTeamId,
-      awayTeamId: rf.awayTeamId,
-      homeTeam,
-      awayTeam,
-      h2h,
-      metrics,
-      influencingFactors,
-      status: 'upcoming' as const
-    };
-  });
-}
 
 export const MOCK_MODEL_PERFORMANCE: ModelPerformanceMetrics = {
   modelName: 'DixonColes-XGBoost Hybrid Ensemble v4.2',

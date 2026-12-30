@@ -6,7 +6,7 @@
  * Original Repository: https://github.com/iykrichie/FootyMetrics
  */
 
-import React, { useState, useMemo, useDeferredValue } from 'react';
+import React, { useState, useMemo, useDeferredValue, useEffect, useRef } from 'react';
 import { Fixture } from '../../types';
 import { LEAGUE_MAP } from '../../data/leaguesConfig';
 import {
@@ -19,6 +19,8 @@ import {
   ArrowUpRight,
   RotateCcw,
   ShieldAlert,
+  Download,
+  Check,
   X
 } from 'lucide-react';
 import { FixtureCard } from './FixtureCard';
@@ -64,9 +66,22 @@ function formatKickoffDateTime(dateStr: string, timeStr: string): string {
   return `${dateStr} · ${timeStr}`;
 }
 
+function escapeCsvText(value: string | null | undefined): string {
+  if (value === null || value === undefined) return '';
+  let s = String(value);
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
 export const MatchPredictionsSummary: React.FC<MatchPredictionsSummaryProps> = ({
   fixtures,
   isLoading = false,
+  selectedLeagueId,
   onSelectLeague,
   onOpenAnalysis,
   onNavigateToHistory,
@@ -77,11 +92,26 @@ export const MatchPredictionsSummary: React.FC<MatchPredictionsSummaryProps> = (
   auditedStrikeRate = null,
   auditedSampleSize = 0
 }) => {
-  const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+  const [viewMode, setViewMode] = useState<'table' | 'grid'>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      return 'grid';
+    }
+    return 'table';
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
   const [confidenceFilter, setConfidenceFilter] = useState<'all' | 'today-top' | 'high' | 'medium'>('all');
   const [localHorizon, setLocalHorizon] = useState<string>(selectedHorizon || 'all');
+  const [hasJustExported, setHasJustExported] = useState(false);
+  const exportResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (exportResetTimerRef.current) {
+        clearTimeout(exportResetTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeHorizon = onSelectHorizon ? selectedHorizon : localHorizon;
 
@@ -196,6 +226,109 @@ export const MatchPredictionsSummary: React.FC<MatchPredictionsSummaryProps> = (
   };
 
   const hasActiveFilters = activeHorizon !== 'all' || searchQuery.trim() !== '' || confidenceFilter !== 'all';
+
+  const handleExportCSV = () => {
+    if (finalFiltered.length === 0) return;
+
+    const headers = [
+      'Date',
+      'Kickoff Time',
+      'League',
+      'Home Team',
+      'Away Team',
+      'Venue',
+      'Home Win Prob (%)',
+      'Draw Prob (%)',
+      'Away Win Prob (%)',
+      'Home xG',
+      'Away xG',
+      '1X Prob (%)',
+      '2X Prob (%)',
+      '12 Prob (%)',
+      'BTTS Yes (%)',
+      'Over 1.5 (%)',
+      'Over 2.5 (%)',
+      'Over 3.5 (%)',
+      'Top Model Pick',
+      'Market Code',
+      'Confidence (%)',
+      'Fair Odds',
+      'Risk Tier',
+      'Market Provider',
+      'Market Home Odds',
+      'Market Draw Odds',
+      'Market Away Odds',
+      'Best Value Edge',
+      'Best EV (%)',
+      'Quarter Kelly (%)',
+      'Model Version',
+      'ESPN Event ID'
+    ];
+
+    const rows = finalFiltered.map((fixture) => {
+      const leagueName = LEAGUE_MAP[fixture.leagueId]?.name || fixture.leagueId;
+      const { metrics, marketOdds } = fixture;
+      const dm = metrics.detailedMarkets;
+      const bestBet = dm?.bestRecommendedBet;
+      const bestEdge = metrics.valueOpportunities?.length
+        ? [...metrics.valueOpportunities].sort((a, b) => b.expectedValuePct - a.expectedValuePct)[0]
+        : undefined;
+
+      return [
+        escapeCsvText(fixture.kickoffDate),
+        escapeCsvText(fixture.kickoffTime),
+        escapeCsvText(leagueName),
+        escapeCsvText(fixture.homeTeam.name),
+        escapeCsvText(fixture.awayTeam.name),
+        escapeCsvText(fixture.venue || ''),
+        metrics.homeWinProb,
+        metrics.drawProb,
+        metrics.awayWinProb,
+        metrics.homeExpectedGoals.toFixed(2),
+        metrics.awayExpectedGoals.toFixed(2),
+        dm?.doubleChance.homeOrDraw1X.probability ?? '',
+        dm?.doubleChance.awayOrDraw2X.probability ?? '',
+        dm?.doubleChance.noDraw12.probability ?? '',
+        dm?.bothTeamsToScore.ggYes.probability ?? metrics.bttsProb,
+        dm?.goalTotals.over1_5.probability ?? metrics.over1_5Prob,
+        dm?.goalTotals.over2_5.probability ?? metrics.over2_5Prob,
+        dm?.goalTotals.over3_5.probability ?? metrics.over3_5Prob,
+        escapeCsvText(bestBet?.selection ?? ''),
+        escapeCsvText(bestBet?.marketCode ?? ''),
+        bestBet?.confidenceScore ?? metrics.confidenceScore,
+        bestBet?.fairOdds != null ? bestBet.fairOdds.toFixed(2) : '',
+        escapeCsvText(bestBet?.riskTier ?? ''),
+        escapeCsvText(marketOdds?.provider ?? ''),
+        marketOdds?.homeDecimalOdds != null ? marketOdds.homeDecimalOdds.toFixed(2) : '',
+        marketOdds?.drawDecimalOdds != null ? marketOdds.drawDecimalOdds.toFixed(2) : '',
+        marketOdds?.awayDecimalOdds != null ? marketOdds.awayDecimalOdds.toFixed(2) : '',
+        escapeCsvText(bestEdge ? `${bestEdge.marketCode}: ${bestEdge.selection}` : ''),
+        bestEdge ? bestEdge.expectedValuePct.toFixed(1) : '',
+        bestEdge ? bestEdge.quarterKellyPct.toFixed(2) : '',
+        escapeCsvText(metrics.modelMeta?.modelVersion ?? ''),
+        escapeCsvText(fixture.verification?.sourceEventId ?? '')
+      ];
+    });
+
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const leagueSuffix = selectedLeagueId && selectedLeagueId !== 'all' ? `_${selectedLeagueId}` : '';
+    const filterSuffix = hasActiveFilters ? '_filtered' : '';
+    link.href = url;
+    link.download = `FootyMetrics_Weekly_Predictions${leagueSuffix}_${activeWeek.startDate}_to_${activeWeek.endDate}${filterSuffix}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    setHasJustExported(true);
+    if (exportResetTimerRef.current) {
+      clearTimeout(exportResetTimerRef.current);
+    }
+    exportResetTimerRef.current = setTimeout(() => setHasJustExported(false), 2000);
+  };
 
   return (
     <div className="space-y-5">
@@ -478,6 +611,36 @@ export const MatchPredictionsSummary: React.FC<MatchPredictionsSummaryProps> = (
                 <span>Cards</span>
               </button>
             </div>
+
+            {/* Export Weekly Predictions CSV */}
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              disabled={finalFiltered.length === 0}
+              title={
+                finalFiltered.length > 0
+                  ? `Export ${finalFiltered.length} weekly predicted fixture${finalFiltered.length === 1 ? '' : 's'} as CSV`
+                  : 'No predicted fixtures to export'
+              }
+              aria-label={`Export ${finalFiltered.length} weekly predicted fixtures as CSV`}
+              className={`px-3.5 py-2 min-h-[42px] sm:min-h-[38px] rounded-lg text-xs font-semibold border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                hasJustExported
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
+                  : 'bg-white dark:bg-[#111827] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              {hasJustExported ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Exported</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export CSV</span>
+                </>
+              )}
+            </button>
           </div>
         </div>
       </section>

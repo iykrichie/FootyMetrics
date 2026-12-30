@@ -9,9 +9,9 @@
 # FootyMetrics: Case Study, Architecture & Executive Slide Deck Content
 
 > **Author:** Ikechukwu Mbaliri ([@iykrichie](https://github.com/iykrichie))  
-> **Project:** FootyMetrics — Verified Probabilistic Football Analytics & AI-Augmented Tactical Intelligence  
+> **Project:** FootyMetrics **v2.0.0** — Verified Probabilistic Football Analytics & Quantitative Edge Platform  
 > **Repository:** [github.com/iykrichie/FootyMetrics](https://github.com/iykrichie/FootyMetrics)  
-> **License:** Apache-2.0 with Mandatory Attribution ([LICENSE](../LICENSE) | [NOTICE](../NOTICE) | [COPYRIGHT.md](../COPYRIGHT.md))  
+> **License:** Apache-2.0 with Mandatory Attribution ([LICENSE](../LICENSE) | [NOTICE](../NOTICE) | [COPYRIGHT.md](../COPYRIGHT.md) | [CHANGELOG.md](../CHANGELOG.md))  
 > **Purpose:** Portfolio case study & slide-by-slide source deck designed for **Hiring Managers**, **Staff/Principal Engineers**, **Applied ML Scientists**, and **Quantitative Researchers**.
 
 > **How to use this document as a Slide Deck:**  
@@ -21,18 +21,18 @@
 
 ## Slide 01 — Title & Executive Thesis
 
-### FootyMetrics: Production-Grade Probabilistic Sports Analytics Built with Disciplined AI-Augmented Engineering
+### FootyMetrics v2.0.0: Production-Grade Probabilistic Sports Analytics Built with Disciplined AI-Augmented Engineering
 
-**Tagline:** *Zero fabricated fixtures. Classical statistical rigor. Transparent 90-day live backtesting. Modern full-stack speed.*
+**Tagline:** *Zero fabricated fixtures. Time-weighted Dixon-Coles MLE. Zero-leakage proper scoring rules. Live sportsbook EV & Quarter-Kelly.*
 
 | Dimension | Proof Point |
 | :--- | :--- |
 | **Domain Coverage** | Top 7 European Football Leagues (Premier League, La Liga, Bundesliga, Serie A, Ligue 1, Eredivisie, Liga Portugal) |
-| **Quantitative Core** | Dixon-Coles (1997) Bivariate Poisson ($7 \times 7$ score matrix) + $O(1)$ factorial LUT + multi-market marginalization |
-| **Live Audit Trail** | Rolling **90-day** live ESPN completed-match ledger (**661+ verified matches**, auto-graded on top model pick) |
-| **AI Safety Pattern** | **Verified-ID AI Firewall** — LLMs explain verified fixtures only; `404 FIXTURE_NOT_VERIFIED` blocks hallucinated matches |
-| **Performance** | `~370 ms` active-week sync across 7 leagues · `~134 ms` warm 90-day incremental sync · `~75–85%` Brotli JSON savings |
-| **Engineering Method** | Structured **Human-Led Vibe Coding** — architecting constraints, auditing math & APIs, and shipping production systems at 10× velocity |
+| **Quantitative Core (`dc-mle-v2`)** | Time-weighted Dixon-Coles MLE ($\phi(t) = e^{-\xi t}$, `300d` half-life), adaptive per-league L2 ridge ($\lambda = 5.0$), & zero-leakage Temperature Scaling ($T = 1.10$) |
+| **Verified OOS Benchmark** | **180-day** ESPN store (**1,043 matches**, **751 OOS evaluated**): **RPS `0.2126`** (`-0.0076` vs. static), **Log-Loss `1.0066`**, **Brier `0.5998`**, **ECE `1.65%`** (`-56%` calibration error) |
+| **Live Market Edge** | Embedded **DraftKings** odds from ESPN (`52/54` upcoming fixtures) → multiplicative de-vigging → **`+5.0% EV`** filter + **Quarter-Kelly (`0.25×`, capped at `3%`)** |
+| **AI & Security Pattern** | **Unlocked Verified-ID AI Firewall** (`404 FIXTURE_NOT_VERIFIED` blocks hallucinations) + **`scrypt` + Bearer** Owner Admin Auth (zero default passwords) |
+| **Engineering Method** | Structured **Human-Led Vibe Coding** — architecting statistical invariants, diagnosing real failure modes, and shipping v2.0.0 at 10× velocity |
 
 **Suggested Slide Visual:** Split hero layout — left side shows the clean FootyMetrics dark/light dashboard KPI strip and fixture matrix; right side highlights the 3 architectural pillars: **Statistical Rigor × Data Integrity × AI-Augmented Velocity**.
 
@@ -68,17 +68,18 @@ When evaluating analytics platforms and AI-built applications, technical leaders
 ```mermaid
 flowchart TB
     subgraph External["External Verified Data & AI Providers"]
-        ESPN["Official ESPN Scoreboard API<br/>(Top 7 European Leagues)"]
+        ESPN["Official ESPN Scoreboard API<br/>Dual-Host Failover + Live DraftKings Odds"]
         Gemini["Google Gemini Flash API<br/>(@google/genai Server-Side SDK)"]
     end
 
-    subgraph Backend["Express.js Intelligence Server (server.ts -> dist/server.cjs)"]
-        WeekSync["Active Mon–Sun Fixture Sync<br/>Promise.allSettled + In-Flight Dedupe"]
-        HistSync["90-Day Completed Match Sync<br/>16-Worker Pool + Immutable Day Cache"]
-        Validate["Strict Integrity Validator<br/>(Event ID, Teams, UTC Bounds, FT Score)"]
-        Math["Dixon-Coles & Multi-Market Engine<br/>(O(1) Factorial LUT + 7x7 Score Matrix)"]
-        MemCache["In-Memory Verified Caches<br/>(Weekly Slate + 90-Day Graded Ledger)"]
-        AIGate["Verified-ID AI Firewall<br/>(Rejects Unverified IDs with HTTP 404)"]
+    subgraph Backend["Express.js Intelligence Server v2.0.0 (server.ts -> dist/server.cjs)"]
+        WeekSync["Active Mon–Sun Fixture Sync<br/>Promise.allSettled + DraftKings De-Vigging"]
+        HistSync["180-Day Completed Match Store<br/>10-Worker Pool + Immutable Day Cache"]
+        Validate["Strict Integrity Validator<br/>(Event ID, Canonical espn:id, UTC Bounds)"]
+        MLE["Time-Weighted Dixon-Coles MLE (dc-mle-v2)<br/>Warm-Started Weekly Fit + Adaptive L2 + Temp T"]
+        Math["Calibrated Multi-Market Engine +<br/>+5.0% EV & Quarter-Kelly Scanner"]
+        MemCache["Verified Caches + Immutable Pre-Match Snapshots<br/>+ scrypt/Bearer Owner Admin Auth"]
+        AIGate["Unlocked Verified-ID AI Firewall<br/>(Rejects Unverified IDs with HTTP 404)"]
         ReportCache["AI Tactical Report Cache<br/>(Zero-Token Repeat Reads)"]
         API["REST API Layer (/api/*)<br/>Native zlib Brotli/Gzip + SWR Headers"]
     end
@@ -86,15 +87,17 @@ flowchart TB
     subgraph Client["Code-Split React 19 + Tailwind v4 SPA"]
         Shell["Eager Core Shell<br/>Monday–Sunday Slate + Live KPI Strip"]
         LocalCache["Versioned Browser Persistence<br/>(footymetrics_verified_history_v2)"]
-        LazyTabs["React.lazy Analytical Views<br/>90-Day Ledger | Standings | Compare | ML Lab"]
-        LazyModals["On-Demand React.lazy Modals<br/>Deep Match Analysis | Docs | Admin"]
+        LazyTabs["React.lazy Analytical Views<br/>90-Day Ledger | Standings | Compare | Footer Model Lab"]
+        LazyModals["On-Demand React.lazy Modals<br/>Match Analysis (Live Odds) | Docs | Admin"]
     end
 
-    ESPN -->|"Concurrent League Fetches"| WeekSync
-    ESPN -->|"Calendar Discovery + Day Pool"| HistSync
+    ESPN -->|"Dual-Host Concurrent Fetches"| WeekSync
+    ESPN -->|"Calendar Discovery + 10-Worker Pool"| HistSync
     WeekSync --> Validate
     HistSync --> Validate
-    Validate -->|"Verified Events Only"| Math
+    Validate -->|"1,043 Completed Matches"| MLE
+    Validate -->|"Active Fixtures + DraftKings Odds"| Math
+    MLE -->|"Fitted α, β, γ, ρ, λ & T"| Math
     Math --> MemCache
     MemCache --> API
     API -->|"Brotli / Gzip JSON"| Shell
@@ -109,9 +112,9 @@ flowchart TB
     ReportCache --> LazyModals
 ```
 
-**Architectural Highlights:**
-- **Zero-Database Friction, Production Speed:** Dual-layer persistence pairs an auto-refreshing server memory cache with versioned client `localStorage` hydration (`footymetrics_verified_history_v2`), delivering instant cold UI loads while remaining statelessly deployable to Cloud Run or Docker.
-- **Single-Origin Full-Stack Security:** API keys (`GEMINI_API_KEY`) never touch browser bundles; all AI calls pass through server-side Express routes.
+**Architectural Highlights (v2.0.0):**
+- **Zero-Database Friction, Production Speed:** Dual-layer persistence pairs an auto-refreshing 180-day server memory store with versioned client `localStorage` hydration, delivering instant cold UI loads while remaining statelessly deployable to Cloud Run or Docker.
+- **Hardened Single-Origin Security:** `GEMINI_API_KEY` never touches browser bundles; Owner Admin endpoints use `scrypt` password hashing, `OWNER_ADMIN_PASSWORD` env override, and 8-hour Bearer tokens.
 
 > **Speaker Notes:**  
 > *"Notice how every boundary has a single responsibility. ESPN is the sole source of match truth. Our TypeScript Dixon-Coles engine computes deterministic probabilities. Gemini Flash is strictly gated behind a verified-ID firewall and a server-side token cache."*
@@ -202,31 +205,26 @@ sequenceDiagram
 
 ---
 
-## Slide 06 — Transparent Quantitative Auditing & Intellectual Honesty
+## Slide 06 — Transparent Quantitative Auditing & v2.0.0 Walk-Forward Results
 
-### Real 90-Day Verified Backtest Results (Top 7 European Leagues)
+### Strict Zero-Leakage Proper Scoring Rules (`751` Held-Out ESPN Matches · 180-Day Store)
 
-Rather than displaying fabricated accuracy badges, FootyMetrics continuously audits its own top model pick (`bestRecommendedBet`) against official ESPN full-time scores across all 7 leagues.
+In **v2.0.0**, FootyMetrics moved beyond strike-rate-only reporting to full **zero-leakage weekly walk-forward backtesting** across **751 held-out official ESPN matches** (drawn from the 1,043-match 180-day store after warm-up exclusion):
 
-**Live Audited Snapshot (Rolling 90-Day Window: Oct–Dec 2026 · 661 Settled Official Matches):**
+| Model | RPS ↓ | Log-Loss ↓ | 3-Way Brier ↓ | ECE ↓ | Goal MAE ↓ | 1X2 Acc ↑ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Adaptive Dixon-Coles MLE (`dc-mle-v2`, v2.0.0)** | **0.2126** | **1.0066** | **0.5998** | **1.65%** | **1.44** | **51.9%** |
+| Initial Uncalibrated MLE (`λ=1.65, T=1.0`) | 0.2168 | 1.0263 | 0.6084 | 3.77% | 1.50 | 52.1% |
+| Legacy Static Baseline (`static-v1`, v1.0.0) | 0.2202 | 1.0276 | 0.6146 | 2.75% | 1.53 | 50.1% |
+| Expanding League Base Rate (`naive-v0`) | 0.2367 | 1.0748 | 0.6509 | 0.79% | 1.44 | 42.6% |
 
-| League | Verified Matches | Wins | Losses | Audited Strike Rate |
-| :--- | :---: | :---: | :---: | :---: |
-| **Premier League** | 117 | 98 | 19 | **83.8%** |
-| **Bundesliga** | 90 | 74 | 16 | **82.2%** |
-| **La Liga** | 103 | 84 | 19 | **81.6%** |
-| **Serie A** | 110 | 88 | 22 | **80.0%** |
-| **Eredivisie** | 88 | 70 | 18 | **79.5%** |
-| **Ligue 1** | 81 | 64 | 17 | **79.0%** |
-| **Liga Portugal** | 72 | 56 | 16 | **77.8%** |
-| **Aggregate (Top 7)** | **661** | **534** | **127** | **80.8%** |
-
-**Critical Quantitative Insight (For Researchers & Quant Reviewers):**
-- **Strike Rate vs. Expected Value (EV):** Selecting the *highest-confidence* market (`Over 1.5 Goals`: 546 picks @ 80.8%; `Double Chance 1X/2X`: 115 picks @ 80.9%) achieves a strong **80.8% hit rate** with a longest streak of **20 consecutive wins**, yet exhibits **negative flat-stake ROI (-6.2% / -41.21u)** at short average decimal odds (`1.16`).
-- **Why Showing Negative ROI Matters:** In quantitative finance and sports modeling, **hit rate alone is a classic trap**—a 1.16-odds favorite requires an `86.2%` break-even probability. Exposing both strike rate *and* unit P&L honestly demonstrates calibration discipline and naturally frames the next research iteration: **Kelly Criterion staking + EV-threshold filtering** ($\text{Model Prob} \times \text{Market Odds} > 1.03$) rather than pure max-confidence selection!
+**Key Quantitative Takeaways (v1.0.0 → v2.0.0):**
+- **56% Reduction in Calibration Error (ECE):** Adding sample-adaptive L2 ridge shrinkage ($\lambda_{\text{base}} = 5.0$) and zero-leakage post-hoc **Temperature Scaling ($T = 1.10$)** cut ECE from `3.77%` down to **`1.65%`**, eliminating tail overconfidence in the `75–100%` probability bins.
+- **Doubled Margin Over Legacy Static Baseline:** `dc-mle-v2` now beats `static-v1` by **`-0.0076` RPS**, **`-0.0210` Log-Loss**, **`-0.0148` Brier**, and **`-0.09` Goal MAE**, flipping Premier League from trailing to beating static (`0.2164` vs. `0.2194`).
+- **From Max-Confidence Trap to Honest Market Edge:** Because v1.0.0's 90-day ledger transparently exposed that an `80.8%` hit rate at `1.16` average odds still loses `-6.2%` flat ROI, v2.0.0 ingests **real DraftKings odds** directly from ESPN (`52/54` upcoming fixtures), removes bookmaker vig, and flags only **`+5.0% EV`** edges sized with **Quarter-Kelly (`0.25×`, capped at `3.0%`)**.
 
 > **Speaker Notes:**  
-> *"Hiring managers in ML and quant research immediately notice when an engineer understands calibration vs. accuracy. Our live audit shows an 80.8% hit rate at 1.16 average odds—which produces negative flat-unit ROI. Surfacing that truth transparently instead of hiding it proves statistical maturity and reveals the exact next optimization lever: edge-weighted EV selection instead of raw confidence maximization."*
+> *"This is the complete quantitative loop in action. In v1.0.0 we audited ourselves honestly and spotted the max-confidence ROI trap. In v2.0.0 we shipped time-weighted MLE, caught tail overconfidence via proper scoring rules (`3.77%` ECE), solved it with zero-leakage temperature scaling (`1.65%` ECE, `0.2126` RPS), and wired live DraftKings odds for buffered `+5% EV` Quarter-Kelly selection."*
 
 ---
 
@@ -275,7 +273,7 @@ Great quantitative engines fail if users cannot scan signal cleanly. FootyMetric
 - **Visual Restraint & Scannability:**
   - Single-elevation `1px` hairline cards, high-contrast light/dark mode persistence, zero visual clutter or pill-badge overload, and progressive `30-row` pagination on the 661-match audit ledger (`Load More Matches`).
 - **Interactive Analytical Suite (7 Modular Workspaces):**
-  1. **Weekly Fixtures & Predictions** (Active Mon–Sun slate, instant day/league/search filters)
+  1. **Weekly Fixtures & Predictions** (Active Mon–Sun slate, instant day/league/search filters, filtered **Export CSV**)
   2. **90-Day Verified Prediction History** (Cumulative P&L AreaChart, Top 7 League Audit Strip, Market Accuracy, CSV Export, expandable post-match Dixon-Coles breakdown)
   3. **League Standings** (On-demand `/api/teams` hydration)
   4. **Cross-League Team Comparison** (Radar & side-by-side xG/form vectors)
@@ -334,9 +332,11 @@ flowchart TB
 | **3. Missing `OVER_UNDER_1_5` in Market Audit** | Live JSON verification revealed `marketBreakdown` summed to 115 instead of 661 because `OVER_UNDER_1_5` wasn't enumerated; fixed summary aggregator & UI filter immediately. | Data reconciliation & invariant testing |
 | **4. Day-of-Week Count Drop & Timezone Drift** | Standardized `dateUtils.ts` on UTC calendar arithmetic and switched to full-week league fetch + instant client-side day filtering. | Temporal edge-case & UX correctness |
 | **5. Production Runtime Vite Leakage** | Audited `dist/server.cjs` externals and `Dockerfile`; lazy-loaded `vite` only in dev and aligned container runtime to Node 22 Alpine. | Cloud Run / DevOps production readiness |
+| **6. Tail Overconfidence in Raw MLE (`3.77%` ECE)** | Diagnostic audit of `75–100%` reliability bins showed 15–24 pt overconfidence; implemented adaptive per-league L2 shrinkage (`λ=5.0`) + zero-leakage walk-forward Temperature Scaling (`T=1.10`), cutting ECE by 56% (`1.65%`) and RPS to `0.2126`. | Statistical calibration & zero-leakage ML validation |
+| **7. Akamai `403` Throttling on `site.api.espn.com`** | Probed upstream ESPN hosts under 180-day load; engineered automatic dual-host failover (`site.web.api.espn.com` → `site.api.espn.com`) with standard headers and 10-worker concurrency. | Distributed resilience & production telemetry |
 
 > **Speaker Notes:**  
-> *"This slide is the clearest signal of how I work with AI. AI accelerates code generation dramatically, but the value I bring is knowing what invariants to assert—like checking whether the market breakdown sums to 661 total records, probing raw upstream APIs, and enforcing mathematical coherence."*
+> *"This slide is the clearest signal of how I work with AI. AI accelerates code generation dramatically, but the value I bring is knowing what invariants to assert—spotting tail overconfidence in calibration bins, catching Akamai 403 throttling in live probes, and enforcing zero-leakage validation."*
 
 ---
 
@@ -348,7 +348,7 @@ Because FootyMetrics is published publicly on GitHub, I engineered full open-sou
 
 - **`LICENSE` (Apache-2.0):** Permissive commercial-friendly license with explicit patent grant and copyright preservation.
 - **`NOTICE` (§4(d) Mandatory Attribution):** Legally requires forks and derivative works to retain attribution to **Ikechukwu Mbaliri (`@iykrichie`)** and the original repository.
-- **`CITATION.cff`:** GitHub-native citation metadata enabling researchers and analysts to cite the model and repository cleanly in BibTeX / APA format.
+- **`CITATION.cff` (v2.0.0) & `CHANGELOG.md`:** GitHub-native citation metadata plus full semantic version history and verified benchmark logs.
 - **`COPYRIGHT.md` & `CONTRIBUTING.md`:** Clear design-concept rights, brand guidelines, and contributor PR standards.
 - **Runtime & Build Provenance:**
   - Standardized `SPDX-License-Identifier: Apache-2.0` headers across source files.
@@ -356,28 +356,31 @@ Because FootyMetrics is published publicly on GitHub, I engineered full open-sou
   - HTTP `X-Copyright` and `X-License` response headers on `/api/*` endpoints.
 
 > **Speaker Notes:**  
-> *"Great engineers think beyond code—they care about documentation, reproducibility, Docker ergonomics, licensing, and clear ownership. Anyone cloning this repo can spin it up with one `docker compose up` command or read full architectural specs in `ARCHITECTURE.md` and `MODEL_SPECIFICATION.md`."*
+> *"Great engineers think beyond code—they care about documentation, reproducibility, Docker ergonomics, semantic changelogs, licensing, and clear ownership. Anyone cloning this repo can spin it up with one `docker compose up` command or read full architectural specs in `ARCHITECTURE.md` and `MODEL_SPECIFICATION.md`."*
 
 ---
 
-## Slide 12 — Quantitative & Technical Roadmap (Next Research Frontiers)
+## Slide 12 — Quantitative & Technical Roadmap (Progress & Next Frontiers)
 
-### How FootyMetrics Evolves from Probabilistic Dashboard to Alpha-Seeking Research Platform
+### How FootyMetrics Evolved to v2.0.0 — and Where Phase 3 & 4 Go Next
 
 ```mermaid
 flowchart LR
-    Now["Current v1.0 (Shipped)<br/>Dixon-Coles 7x7 Matrix<br/>90-Day Live ESPN Audit<br/>Verified-ID Gemini Proxy"] --> P2["Phase 2: Calibration & EV<br/>Time-Decayed MLE (ξ decay)<br/>Brier Score & Log-Loss Tracking<br/>Positive-EV Market Selector"]
-    P2 --> P3["Phase 3: Portfolio Staking<br/>Fractional Kelly Criterion<br/>Closing Line Value (CLV)<br/>Multi-Bookmaker Odds Feed"]
-    P3 --> P4["Phase 4: Hybrid ML Ensemble<br/>Dixon-Coles + XGBoost/LightGBM<br/>Lineup/Injury Features<br/>Persistent PostgreSQL Warehouse"]
+    V1["v1.0.0 (Shipped)<br/>Static Dixon-Coles<br/>90-Day ESPN Audit<br/>Verified-ID Gemini Proxy"] --> V2["v2.0.0 / Phase 2 (SHIPPED ✅)<br/>Time-Weighted MLE + Adaptive L2<br/>Zero-Leakage Temp Scaling (T=1.10)<br/>Proper Scoring Rules (RPS 0.2126)<br/>Live DraftKings +5% EV & 0.25x Kelly"]
+    V2 --> P3["Phase 3 (Next): CLV & Persistence<br/>Closing Line Value (CLV) Settlement<br/>Multi-Bookmaker Line Shopping<br/>Persistent PostgreSQL Snapshot Store"]
+    P3 --> P4["Phase 4: Hybrid ML Ensemble<br/>Dixon-Coles + XGBoost/LightGBM<br/>Verified Lineup/Injury & Rest Features<br/>Regularized Meta-Stacking"]
 ```
 
-1. **Time-Weighted Maximum Likelihood Estimation (MLE):** Replace static rating baselines with exponentially time-decayed team attack/defense parameter fitting ($\phi(t) = e^{-\xi t}$) refreshed weekly from the 90-day ESPN match store.
-2. **Proper Scoring Rules in ML Lab:** Compute live **Brier Score**, **Ranked Probability Score (RPS)**, and **Log-Loss** directly from the 661+ settled ESPN matches to measure true probabilistic calibration.
-3. **Expected Value (EV) & Fractional Kelly Filtering:** Shift top-pick selection from max-confidence (`1.16` avg odds) to positive-edge selection ($\text{EV} = p \cdot O - 1 > 0.03$) to target positive long-term ROI.
-4. **Hybrid Gradient-Boosted Ensemble:** Combine Dixon-Coles baseline probabilities with tactical & squad-availability features (injuries, rest days, travel distance) using regularized ensemble stacking.
+- **Phase 2 — SHIPPED in v2.0.0 ✅:**
+  1. **Time-Weighted Dixon-Coles MLE (`dc-mle-v2`):** Exponential decay (`300d` half-life), adaptive per-league L2 shrinkage (`λ = 5.0`), canonical `espn:<id>` keying, and warm-started weekly refits across a 180-day store (`1,043` matches).
+  2. **Proper Scoring Rules & Temperature Scaling:** Live out-of-sample RPS (`0.2126`), Log-Loss (`1.0066`), 3-Way Brier (`0.5998`), and ECE (`1.65%`) across `751` held-out matches with zero-leakage temperature calibration (`T = 1.10`).
+  3. **Live DraftKings Odds + Buffered EV & Quarter-Kelly:** Real ESPN sportsbook odds with de-vigging, `+5.0% EV` filtering, and `0.25×` Quarter-Kelly sizing (capped at `3.0%`).
+- **Phase 3 & 4 — Upcoming Research Frontiers:**
+  1. **Persistent Closing Line Value (CLV) Warehouse:** Store pre-match snapshots and closing sportsbook lines in PostgreSQL/Cloud SQL to track live realized ROI and CLV over a full season.
+  2. **Hybrid Gradient-Boosted Ensemble:** Combine calibrated `dc-mle-v2` baseline probabilities with verified squad-availability, travel distance, and rest-day features via regularized stacking.
 
 > **Speaker Notes:**  
-> *"If a quantitative researcher asks me 'what would you build next?', the answer is crystal clear: proper scoring rules like RPS and Brier score on our live 90-day dataset, time-decayed MLE parameter fitting, and EV-filtered fractional Kelly sizing."*
+> *"What used to be our Phase 2 roadmap is now shipped and empirically benchmarked in v2.0.0—cutting calibration error by 56% and doubling our RPS edge over the static model. Phase 3 moves from in-memory pre-match snapshots to persistent Closing Line Value tracking against closing bookmaker prices."*
 
 ---
 

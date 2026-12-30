@@ -7,14 +7,23 @@
  */
 
 import React from 'react';
-import { ExternalLink, Shield } from 'lucide-react';
+import { Cpu, ExternalLink, Shield, Smartphone } from 'lucide-react';
 
 interface FooterProps {
   onOpenDocs?: (tab?: 'architecture' | 'local' | 'deployment' | 'model') => void;
+  onOpenModelLab?: () => void;
   onOpenAdmin?: () => void;
+  isAppInstalled?: boolean;
+  onInstallAppClick?: () => void;
 }
 
-export const Footer: React.FC<FooterProps> = React.memo(({ onOpenDocs, onOpenAdmin }) => {
+export const Footer: React.FC<FooterProps> = React.memo(({
+  onOpenDocs,
+  onOpenModelLab,
+  onOpenAdmin,
+  isAppInstalled = false,
+  onInstallAppClick
+}) => {
   return (
     <footer className="mt-16 border-t border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1623] text-slate-500 dark:text-slate-400 text-xs transition-colors">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
@@ -36,30 +45,34 @@ export const Footer: React.FC<FooterProps> = React.memo(({ onOpenDocs, onOpenAdm
 
           {/* Clean Documentation & External Links */}
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+            {!isAppInstalled && onInstallAppClick && (
+              <button
+                type="button"
+                onClick={onInstallAppClick}
+                className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 font-semibold transition-colors"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>Download App (Android &amp; iOS)</span>
+              </button>
+            )}
+            {onOpenModelLab && (
+              <button
+                type="button"
+                onClick={onOpenModelLab}
+                className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-medium transition-colors"
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                <span>Model Lab</span>
+              </button>
+            )}
             {onOpenDocs && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onOpenDocs('architecture')}
-                  className="text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-medium transition-colors"
-                >
-                  Architecture
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenDocs('model')}
-                  className="text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-medium transition-colors"
-                >
-                  Model Spec
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenDocs('local')}
-                  className="text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-medium transition-colors"
-                >
-                  Local Setup
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => onOpenDocs('model')}
+                className="text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-medium transition-colors"
+              >
+                Model Spec
+              </button>
             )}
             <a
               href="https://github.com/iykrichie/FootyMetrics"

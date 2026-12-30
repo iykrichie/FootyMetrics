@@ -24,9 +24,6 @@ import {
   Loader2,
   Award,
   RefreshCw,
-  Crown,
-  Lock,
-  ArrowRight,
   ShieldCheck
 } from 'lucide-react';
 import {
@@ -47,15 +44,11 @@ import {
 interface MatchAnalysisModalProps {
   fixture: Fixture | null;
   onClose: () => void;
-  isRegisteredUser?: boolean;
-  onOpenRegistration?: () => void;
 }
 
 export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
   fixture,
-  onClose,
-  isRegisteredUser = false,
-  onOpenRegistration
+  onClose
 }) => {
   const [activeTab, setActiveTab] = useState<'ml-metrics' | 'markets-picks' | 'influencing-factors' | 'ai-report' | 'h2h' | 'radar'>('ml-metrics');
   const [report, setReport] = useState<AIMatchAnalysisReport | null>(null);
@@ -72,12 +65,15 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
   }, [fixture, onClose]);
 
   useEffect(() => {
-    if (!fixture || !isRegisteredUser) return;
-
-    const controller = new AbortController();
     setReport(null);
     setReportError(null);
+  }, [fixture?.id]);
 
+  useEffect(() => {
+    if (!fixture || activeTab !== 'ai-report' || report) return;
+
+    const controller = new AbortController();
+    setReportError(null);
     setIsLoadingReport(true);
     fetch(`/api/analyze/${fixture.id}`, { method: 'POST', signal: controller.signal })
       .then((res) => {
@@ -96,7 +92,7 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
       });
 
     return () => controller.abort();
-  }, [fixture, isRegisteredUser]);
+  }, [fixture, activeTab, report]);
 
   if (!fixture) return null;
 
@@ -123,11 +119,11 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
       }}
       className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
     >
-      <div className="bg-white dark:bg-[#111827] w-full max-w-4xl rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="bg-white dark:bg-[#111827] w-full max-w-4xl rounded-t-3xl sm:rounded-2xl shadow-2xl border-t sm:border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92dvh] pb-safe">
 
         {/* Mobile Drag Handle Indicator */}
-        <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-white dark:bg-[#111827]">
-          <span className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
+        <div className="sm:hidden pt-3 pb-1 flex justify-center bg-white dark:bg-[#111827] shrink-0">
+          <span className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
         </div>
 
         {/* Modal Top Banner Header */}
@@ -166,7 +162,7 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
             { id: 'ml-metrics', label: 'Probabilities & xG', icon: BarChart3 },
             { id: 'markets-picks', label: 'Markets & Picks', icon: Sparkles },
             { id: 'influencing-factors', label: 'Match Factors', icon: TrendingUp },
-            { id: 'ai-report', label: isRegisteredUser ? 'AI Report' : 'AI Report (VIP)', icon: Bot },
+            { id: 'ai-report', label: 'AI Report', icon: Bot },
             { id: 'h2h', label: 'Head-to-Head', icon: History },
             { id: 'radar', label: 'Team Radar', icon: Activity }
           ].map((tab) => {
@@ -191,7 +187,7 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
         </div>
 
         {/* Modal Content Scroll Area */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-6 text-slate-800 dark:text-slate-200">
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5 sm:space-y-6 text-slate-800 dark:text-slate-200">
           {/* TAB 1: ML PROBABILITIES & XG */}
           {activeTab === 'ml-metrics' && (
             <div className="space-y-6">
@@ -362,6 +358,128 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
                         ))}
                       </div>
                     </div>
+                  )}
+                </div>
+              )}
+
+              {/* Live Sportsbook Odds vs Calibrated Model (only shown when real ESPN odds exist) */}
+              {fixture.marketOdds && (
+                <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+                      Live Market Odds vs. Calibrated Model
+                    </h4>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                      {fixture.marketOdds.provider}
+                      <span aria-hidden="true" className="mx-1.5">·</span>
+                      Overround {fixture.marketOdds.overroundPct.toFixed(1)}%
+                      {metrics.modelMeta?.temperatureScale ? (
+                        <>
+                          <span aria-hidden="true" className="mx-1.5">·</span>
+                          Temp T = {metrics.modelMeta.temperatureScale.toFixed(2)}
+                        </>
+                      ) : null}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                    {[
+                      {
+                        label: `${homeTeam.shortName} Win (1)`,
+                        bookOdds: fixture.marketOdds.homeDecimalOdds,
+                        marketProb: fixture.marketOdds.homeImpliedProb,
+                        modelProb: metrics.homeWinProb
+                      },
+                      {
+                        label: 'Draw (X)',
+                        bookOdds: fixture.marketOdds.drawDecimalOdds,
+                        marketProb: fixture.marketOdds.drawImpliedProb,
+                        modelProb: metrics.drawProb
+                      },
+                      {
+                        label: `${awayTeam.shortName} Win (2)`,
+                        bookOdds: fixture.marketOdds.awayDecimalOdds,
+                        marketProb: fixture.marketOdds.awayImpliedProb,
+                        modelProb: metrics.awayWinProb
+                      }
+                    ].map((row) => {
+                      const evPct = Number(((row.modelProb / 100) * row.bookOdds - 1) * 100);
+                      return (
+                        <div
+                          key={row.label}
+                          className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-white truncate">{row.label}</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                              @{row.bookOdds.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                            <span>Model {row.modelProb}% vs Mkt {row.marketProb}%</span>
+                            <span
+                              className={`font-semibold ${
+                                evPct >= 5
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : evPct > 0
+                                  ? 'text-slate-700 dark:text-slate-300'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {evPct >= 0 ? '+' : ''}{evPct.toFixed(1)}% EV
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {fixture.marketOdds.over2_5DecimalOdds && fixture.marketOdds.under2_5DecimalOdds && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400 font-mono tabular-nums pt-0.5">
+                      <span>
+                        Totals 2.5 ({fixture.marketOdds.provider}): Over @{fixture.marketOdds.over2_5DecimalOdds.toFixed(2)} ({fixture.marketOdds.over2_5ImpliedProb}% mkt vs {metrics.over2_5Prob}% model)
+                      </span>
+                      <span>
+                        Under @{fixture.marketOdds.under2_5DecimalOdds.toFixed(2)} ({fixture.marketOdds.under2_5ImpliedProb}% mkt vs {Math.max(1, 100 - metrics.over2_5Prob)}% model)
+                      </span>
+                    </div>
+                  )}
+
+                  {metrics.valueOpportunities && metrics.valueOpportunities.length > 0 ? (
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                        Qualifying +5.0% EV Edge ({metrics.valueOpportunities.length})
+                      </div>
+                      <div className="space-y-1.5">
+                        {metrics.valueOpportunities.map((opp, idx) => (
+                          <div
+                            key={`${opp.marketCode}_${idx}`}
+                            className="p-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div>
+                              <span className="font-semibold text-slate-900 dark:text-white">
+                                {opp.selection} ({opp.marketCode})
+                              </span>
+                              <span className="text-[11px] text-slate-600 dark:text-slate-400 ml-2 font-mono tabular-nums">
+                                Book @{opp.marketOdds.toFixed(2)} vs Fair @{opp.fairOdds.toFixed(2)}
+                              </span>
+                            </div>
+                            <div className="font-mono tabular-nums flex items-center gap-3">
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                +{opp.expectedValuePct.toFixed(1)}% EV
+                              </span>
+                              <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                                0.25× Kelly: {opp.quarterKellyPct.toFixed(2)}%
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
+                      No +5.0% EV edge detected against current {fixture.marketOdds.provider} line.
+                    </p>
                   )}
                 </div>
               )}
@@ -746,75 +864,7 @@ export const MatchAnalysisModal: React.FC<MatchAnalysisModalProps> = ({
           )}
           {activeTab === 'ai-report' && (
             <div className="space-y-6">
-              {!isRegisteredUser ? (
-                <div className="p-8 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 text-white rounded-2xl border border-slate-800 shadow-2xl text-center space-y-6 relative overflow-hidden my-2">
-                  <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-500 via-emerald-400 to-amber-500"></div>
-
-                  <div className="w-16 h-16 rounded-2xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center mx-auto shadow-lg shadow-amber-500/10">
-                    <Crown className="w-8 h-8 fill-amber-400 text-amber-400" />
-                  </div>
-
-                  <div className="max-w-xl mx-auto space-y-2">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-widest bg-amber-950/80 text-amber-400 border border-amber-800/80">
-                      <Lock className="w-3.5 h-3.5" /> VIP Exclusive Feature
-                    </div>
-                    <h3 className="text-2xl font-black text-white tracking-tight">
-                      Explainable AI Match Report
-                    </h3>
-                    <p className="text-xs text-slate-300 leading-relaxed font-normal">
-                      Deep AI tactical reports generated by Gemini 3.6 Flash are disabled by default for general visitors and restricted exclusively to registered VIP members.
-                    </p>
-                  </div>
-
-                  {/* Included VIP Benefits Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left max-w-xl mx-auto text-xs bg-slate-950/80 p-4 rounded-xl border border-slate-800">
-                    <div className="flex items-start gap-2 text-slate-200">
-                      <Sparkles className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                      <div>
-                        <strong className="block text-white font-bold">Tactical & xG Narrative</strong>
-                        <span className="text-[11px] text-slate-400">In-depth statistical match flow analysis</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-start gap-2 text-slate-200">
-                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                      <div>
-                        <strong className="block text-white font-bold">Upset Watch Indicators</strong>
-                        <span className="text-[11px] text-slate-400">Early warning probability thresholds</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-start gap-2 text-slate-200">
-                      <Award className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-                      <div>
-                        <strong className="block text-white font-bold">Pitch Zone Player Matchups</strong>
-                        <span className="text-[11px] text-slate-400">Head-to-head positional battle ratings</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-start gap-2 text-slate-200">
-                      <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                      <div>
-                        <strong className="block text-white font-bold">Model Confidence Breakdown</strong>
-                        <span className="text-[11px] text-slate-400">Fair odds vs market odds validation</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-2 max-w-sm mx-auto">
-                    <button
-                      onClick={onOpenRegistration}
-                      className="w-full py-3.5 px-6 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-extrabold text-xs sm:text-sm rounded-xl shadow-xl shadow-amber-950/50 flex items-center justify-center gap-2 transition-all hover:scale-[1.02] active:scale-[0.98]"
-                    >
-                      <span>Register for Free VIP Access</span>
-                      <ArrowRight className="w-4 h-4 stroke-[3]" />
-                    </button>
-                    <p className="text-[10px] text-slate-400 mt-2">
-                      Instant 1-click registration. No credit card required.
-                    </p>
-                  </div>
-                </div>
-              ) : isLoadingReport ? (
+              {isLoadingReport ? (
                 <div className="py-12 text-center space-y-3">
                   <Loader2 className="w-8 h-8 text-emerald-600 animate-spin mx-auto" />
                   <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">

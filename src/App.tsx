@@ -13,6 +13,8 @@ import { WorkspaceToolbar } from './components/layout/WorkspaceToolbar';
 import { MatchPredictionsSummary } from './components/fixtures/MatchPredictionsSummary';
 import { Footer } from './components/layout/Footer';
 import { VerticalAdBanner } from './components/layout/VerticalAdBanner';
+import { OfflineIndicator } from './components/common/OfflineIndicator';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { LEAGUES } from './data/leaguesConfig';
 import {
   computePerformanceSummary,
@@ -50,8 +52,8 @@ const DocsModal = lazy(() =>
 const AdminPanelModal = lazy(() =>
   import('./components/modals/AdminPanelModal').then((m) => ({ default: m.AdminPanelModal }))
 );
-const UserAuthModal = lazy(() =>
-  import('./components/modals/UserAuthModal').then((m) => ({ default: m.UserAuthModal }))
+const InstallAppModal = lazy(() =>
+  import('./components/modals/InstallAppModal').then((m) => ({ default: m.InstallAppModal }))
 );
 
 const TabLoadingFallback: React.FC = () => (
@@ -70,7 +72,24 @@ export default function App() {
   const [leagues] = useState<League[]>(LEAGUES);
   const [selectedLeagueId, setSelectedLeagueId] = useState<string>('all');
   const [selectedHorizon, setSelectedHorizon] = useState<string>('all');
-  const [activeTab, setActiveTab] = useState<string>('fixtures');
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const tab = new URLSearchParams(window.location.search).get('tab');
+      if (tab && ['fixtures', 'history', 'standings', 'compare', 'ai-reports', 'ml-lab', 'architecture'].includes(tab)) {
+        return tab;
+      }
+    }
+    return 'fixtures';
+  });
+
+  // Android & iOS PWA installability state
+  const {
+    isInstallable: isNativeInstallReady,
+    isInstalled: isAppInstalled,
+    platform: devicePlatform,
+    install: triggerNativeInstall
+  } = usePWAInstall();
+  const [isInstallModalOpen, setIsInstallModalOpen] = useState<boolean>(false);
 
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [isLoadingFixtures, setIsLoadingFixtures] = useState<boolean>(true);
@@ -101,33 +120,6 @@ export default function App() {
 
   const [isDocsModalOpen, setIsDocsModalOpen] = useState<boolean>(false);
   const [docsInitialTab, setDocsInitialTab] = useState<'architecture' | 'local' | 'deployment' | 'model'>('architecture');
-
-  // User VIP Registration State
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
-  const [isRegisteredUser, setIsRegisteredUser] = useState<boolean>(() => {
-    return localStorage.getItem('soccermatrix_vip_user') === 'true' || localStorage.getItem('footymetrics_vip_user') === 'true';
-  });
-  const [userEmail, setUserEmail] = useState<string | null>(() => {
-    return localStorage.getItem('soccermatrix_vip_email') || localStorage.getItem('footymetrics_vip_email');
-  });
-
-  const handleRegisterSuccess = useCallback((email: string) => {
-    setIsRegisteredUser(true);
-    setUserEmail(email);
-    localStorage.setItem('footymetrics_vip_user', 'true');
-    localStorage.setItem('footymetrics_vip_email', email);
-    localStorage.setItem('soccermatrix_vip_user', 'true');
-    localStorage.setItem('soccermatrix_vip_email', email);
-  }, []);
-
-  const handleLogout = useCallback(() => {
-    setIsRegisteredUser(false);
-    setUserEmail(null);
-    localStorage.removeItem('soccermatrix_vip_user');
-    localStorage.removeItem('soccermatrix_vip_email');
-    localStorage.removeItem('footymetrics_vip_user');
-    localStorage.removeItem('footymetrics_vip_email');
-  }, []);
 
   // Admin & Ads State
   const [isAdminOpen, setIsAdminOpen] = useState<boolean>(false);
@@ -332,13 +324,19 @@ export default function App() {
 
   const handleToggleDarkMode = useCallback(() => setDarkMode((prev) => !prev), []);
   const handleOpenAdmin = useCallback(() => setIsAdminOpen(true), []);
-  const handleOpenRegistration = useCallback(() => setIsAuthModalOpen(true), []);
   const handleNavigateToHistory = useCallback(() => setActiveTab('history'), []);
+  const handleOpenModelLab = useCallback(() => {
+    setActiveTab('ml-lab');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+  const handleInstallAppClick = useCallback(() => {
+    setIsInstallModalOpen(true);
+  }, []);
 
   const showWorkspaceToolbar = activeTab === 'fixtures' || activeTab === 'standings';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 transition-colors font-sans antialiased pb-16 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 transition-colors font-sans antialiased pb-safe-nav md:pb-0">
 
       {/* Optional Site Announcement (Non-Sticky to preserve mobile viewport budget) */}
       {adminSettings?.announcementText && (
@@ -355,7 +353,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Single-Row Top Bar + Mobile Bottom Tab Bar */}
+      {/* Single-Row Top Bar + 5-Tab Mobile Bottom Bar & Action Sheet */}
       <Header
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -363,9 +361,9 @@ export default function App() {
         isRefreshing={isRefreshing}
         darkMode={darkMode}
         onToggleDarkMode={handleToggleDarkMode}
-        isRegisteredUser={isRegisteredUser}
-        userEmail={userEmail}
-        onOpenRegistration={handleOpenRegistration}
+        isAppInstalled={isAppInstalled}
+        isNativeInstallReady={isNativeInstallReady}
+        onInstallAppClick={handleInstallAppClick}
       />
 
       {/* Responsive Workspace Shell (1440px Desktop Baseline, Mobile/Tablet Fluid) */}
@@ -489,8 +487,6 @@ export default function App() {
               {activeTab === 'ai-reports' && (
                 <AIReportsDigest
                   onSelectFixture={setSelectedFixtureForModal}
-                  isRegisteredUser={isRegisteredUser}
-                  onOpenRegistration={handleOpenRegistration}
                 />
               )}
 
@@ -503,27 +499,34 @@ export default function App() {
       </div>
 
       {/* Clean Footer */}
-      <Footer onOpenDocs={handleOpenDocsModal} onOpenAdmin={handleOpenAdmin} />
+      <Footer
+        onOpenDocs={handleOpenDocsModal}
+        onOpenModelLab={handleOpenModelLab}
+        onOpenAdmin={handleOpenAdmin}
+        isAppInstalled={isAppInstalled}
+        onInstallAppClick={handleInstallAppClick}
+      />
+
+      {/* Offline Mode Indicator */}
+      <OfflineIndicator />
 
       {/* On-Demand Code-Split Modals (mounted only when open) */}
       <Suspense fallback={null}>
+        {isInstallModalOpen && (
+          <InstallAppModal
+            isOpen={isInstallModalOpen}
+            onClose={() => setIsInstallModalOpen(false)}
+            platform={devicePlatform}
+            isInstallable={isNativeInstallReady}
+            isInstalled={isAppInstalled}
+            onTriggerNativeInstall={triggerNativeInstall}
+          />
+        )}
+
         {selectedFixtureForModal && (
           <MatchAnalysisModal
             fixture={selectedFixtureForModal}
             onClose={() => setSelectedFixtureForModal(null)}
-            isRegisteredUser={isRegisteredUser}
-            onOpenRegistration={handleOpenRegistration}
-          />
-        )}
-
-        {isAuthModalOpen && (
-          <UserAuthModal
-            isOpen={isAuthModalOpen}
-            onClose={() => setIsAuthModalOpen(false)}
-            isRegisteredUser={isRegisteredUser}
-            userEmail={userEmail}
-            onRegisterSuccess={handleRegisterSuccess}
-            onLogout={handleLogout}
           />
         )}
 

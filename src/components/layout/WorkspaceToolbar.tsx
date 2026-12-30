@@ -83,7 +83,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = React.memo(({
         <button
           type="button"
           onClick={() => onSelectLeague('all')}
-          className={`px-3.5 py-2 min-h-[40px] sm:min-h-[36px] rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors border ${
+          className={`px-3.5 py-2 min-h-[44px] sm:min-h-[36px] rounded-xl sm:rounded-lg text-xs font-medium whitespace-nowrap shrink-0 active:scale-[0.97] transition-all border ${
             selectedLeagueId === 'all'
               ? 'bg-emerald-600 text-white border-emerald-600 font-semibold'
               : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:text-slate-900 dark:hover:text-white'
@@ -99,7 +99,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = React.memo(({
               key={league.id}
               type="button"
               onClick={() => onSelectLeague(league.id)}
-              className={`px-3.5 py-2 min-h-[40px] sm:min-h-[36px] rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors border inline-flex items-center gap-1.5 ${
+              className={`px-3.5 py-2 min-h-[44px] sm:min-h-[36px] rounded-xl sm:rounded-lg text-xs font-medium whitespace-nowrap shrink-0 active:scale-[0.97] transition-all border inline-flex items-center gap-1.5 ${
                 isSelected
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-950 border-slate-900 dark:border-white font-semibold'
                   : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:text-slate-900 dark:hover:text-white'

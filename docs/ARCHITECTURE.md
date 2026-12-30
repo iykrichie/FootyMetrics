@@ -1,45 +1,53 @@
-# 🏛️ FootyMetrics — System Architecture & Flow Diagrams
+# 🏛️ FootyMetrics (v2.0.0) — System Architecture & Flow Diagrams
 
-This document details the general architectural design, data integrity safeguards, execution flows, and performance engineering behind **FootyMetrics**.
+This document details the full-stack architectural design, data integrity safeguards, adaptive MLE & walk-forward evaluation flows, live sportsbook odds ingestion, hardened authentication, and performance engineering behind **FootyMetrics v2.0.0**.
 
 ---
 
 ## 1. High-Level System Architecture
 
-FootyMetrics uses a unified full-stack Node.js + Express + Vite architecture designed for low-latency delivery, strict fixture verification, and zero fabricated data.
+FootyMetrics uses a unified full-stack Node.js + Express + Vite architecture designed for low-latency delivery, strict fixture verification, adaptive probabilistic modeling (`dc-mle-v2`), and zero fabricated data.
 
 ```mermaid
 flowchart TB
     subgraph External["External Verified Data & AI Providers"]
-        ESPN["Official ESPN Scoreboard API<br/>(Top 7 European Leagues)"]
+        ESPN["Official ESPN Scoreboard API<br/>Dual-Host Failover (site.web.api -> site.api)<br/>Top 7 Leagues + Live DraftKings Odds"]
         Gemini["Google Gemini Flash API<br/>(@google/genai Server SDK)"]
     end
 
-    subgraph Backend["Express.js Server (Node.js 20 / server.ts)"]
-        Sync["Parallel Verified Fixture Sync<br/>Promise.allSettled (7 Leagues × Dates)<br/>+ In-Flight Deduplication"]
-        Validate["Strict Integrity Validator<br/>(Teams, Date, Kickoff, Status, Event ID)"]
-        Cache["In-Memory Verified TTL Cache<br/>+ 60s Background Refresh Loop"]
-        Math["O(1) Dixon-Coles & Monte Carlo Engine<br/>(Precomputed Factorial LUT + 7x7 Matrix)"]
-        Gate["Verified-ID AI Gate<br/>(Rejects Unknown IDs with 404)"]
-        ReportCache["AI Tactical Report Cache<br/>(Token Cost Deduplication)"]
-        API["REST API Layer (/api/*)<br/>+ Native zlib Brotli/Gzip<br/>+ SWR Cache-Control Headers"]
+    subgraph Backend["Express.js Server (Node.js 22 / server.ts -> dist/server.cjs)"]
+        Sync["Active Mon–Sun Verified Sync<br/>Promise.allSettled + DraftKings Odds Parser<br/>+ In-Flight Deduplication"]
+        HistSync["180-Day Completed Match Store<br/>10-Worker Pool + Immutable Past-Day Cache"]
+        Validate["Strict Integrity Validator<br/>(Event ID, Canonical espn:id, UTC Bounds, Status)"]
+        MLE["dixonColesMle.ts (dc-mle-v2)<br/>Warm-Started Weekly MLE + Adaptive L2 λ<br/>+ Walk-Forward Temp Scaling (T) + Scoring Rules"]
+        Math["analyticsEngine.ts<br/>Calibrated Multi-Market Inference +<br/>+5.0% EV / Quarter-Kelly Scanner"]
+        Cache["In-Memory Verified Caches +<br/>Immutable Pre-Match Snapshot Registry"]
+        AdminAuth["Owner Admin Auth (scrypt + Bearer)<br/>First-Run Setup / Env Override / Rate Limit"]
+        Gate["Unlocked Verified-ID AI Firewall<br/>(Rejects Unknown IDs with 404)"]
+        ReportCache["AI Tactical Report Cache<br/>(Zero-Token Repeat Reads)"]
+        API["REST API Layer (/api/*)<br/>Native zlib Brotli/Gzip + SWR Headers"]
         Static["Static Asset Server<br/>(1-Year Immutable /assets)"]
     end
 
     subgraph Client["Code-Split React 19 SPA (Browser)"]
-        Shell["Core Dashboard Shell<br/>Header + MatchPredictionsSummary"]
+        Shell["Core Dashboard Shell<br/>Header + MatchPredictionsSummary + CSV Export"]
         Deferred["Deferred Search & Single-Pass<br/>useMemo Filtering/Sorting"]
-        LazyTabs["React.lazy Tabs<br/>Standings | Compare | History<br/>AI Digest | ML Lab | Arch Docs"]
-        LazyModals["On-Demand React.lazy Modals<br/>Match Analysis | Auth | Admin | Docs"]
+        LazyTabs["React.lazy Workspaces<br/>90-Day History | Standings | Compare<br/>AI Digest | Footer Model Lab (5 Tabs)"]
+        LazyModals["On-Demand React.lazy Modals<br/>Match Analysis (Live Odds) | Admin | Docs"]
     end
 
-    ESPN -->|"Concurrent HTTPS Fetches"| Sync
+    ESPN -->|"Concurrent HTTPS + Failover"| Sync
+    ESPN -->|"Calendar Discovery + 10-Worker Pool"| HistSync
     Sync --> Validate
-    Validate -->|"Verified Records Only"| Math
+    HistSync --> Validate
+    Validate -->|"1,043+ Completed Matches"| MLE
+    Validate -->|"Active Fixtures + DraftKings Odds"| Math
+    MLE -->|"Fitted α, β, γ, ρ, λ, T"| Math
     Math --> Cache
     Cache --> API
+    AdminAuth --> API
     API -->|"Brotli/Gzip JSON"| Shell
-    API -->|"Lazy /api/teams"| LazyTabs
+    API -->|"Lazy /api/teams & /api/model/lab"| LazyTabs
     Static -->|"Split Vendor + Route Chunks"| Shell
 
     LazyModals -->|"POST /api/analyze/:id"| Gate
@@ -56,49 +64,45 @@ flowchart TB
 
 ---
 
-## 2. Verified Data Ingestion & Parallel Sync Flow
+## 2. Verified Data Ingestion, Dual-Host Failover & 180-Day MLE Pipeline
 
-Every fixture displayed in FootyMetrics is fetched concurrently from official ESPN league endpoints, independently validated, enriched with Dixon-Coles probabilities, and stored in the verified cache. Concurrent sync calls share a single in-flight promise (`activeSyncPromise`) to prevent duplicate upstream bursts.
+Every active fixture and historical result is fetched from official ESPN league endpoints via `fetchEspnScoreboardJson`, which prioritizes `https://site.web.api.espn.com` and automatically fails over to `https://site.api.espn.com` if Akamai returns a non-200 response. Concurrent sync calls share a single in-flight promise (`activeSyncPromise` / `activeHistorySyncPromise`) to prevent duplicate upstream bursts.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Timer as 60s TTL Loop / User Sync
+    participant Timer as Background Loops (60s / 5m)
     participant Server as Express Server (server.ts)
     participant Fetcher as verifiedFixtureService.ts
-    participant ESPN as Official ESPN API (7 Leagues)
+    participant ESPN as ESPN Dual-Host API (7 Leagues)
+    participant MLE as dixonColesMle.ts
     participant Engine as analyticsEngine.ts
 
-    Timer->>Server: Trigger sync (startup / TTL / POST /api/jobs/trigger-refresh)
-    alt Sync already in progress
-        Server-->>Timer: Join activeSyncPromise (Deduplicated)
-    else Start fresh sync
-        Server->>Fetcher: fetchVerifiedTop7Fixtures()
-        par Concurrent Single-Week League Fetching (Promise.allSettled)
-            Fetcher->>ESPN: GET /scoreboard + active Mon–Sun /scoreboard?dates=YYYYMMDD (7 leagues)
-            ESPN-->>Fetcher: Raw ESPN event payloads strictly within active Mon–Sun window
-        end
-        loop For each event
-            Fetcher->>Fetcher: Strict Validation (Event ID, Home/Away, Mon–Sun Boundary, Status)
-            Fetcher->>Fetcher: O(1) Indexed Team Rating Lookup + Memo Cache
-            Fetcher->>Engine: runMatchPrediction(homeTeam, awayTeam, h2h)
-            Engine-->>Fetcher: Dixon-Coles 1X2, xG, O/U 2.5, BTTS, Top Scores
-        end
-        alt Validated fixtures > 0
-            Fetcher-->>Server: Verified Fixture[] + Source Breakdown
-            Server->>Server: Update allFixturesCache & lastSyncDurationMs
-        else Upstream failure (0 fixtures)
-            Fetcher-->>Server: Empty array + isFixtureDataUnavailable = true
-            Server->>Server: Preserve zero-fabrication rule (NO mock fallback)
-        end
+    Timer->>Server: Trigger active-week & 180-day completed sync
+    par Active Mon–Sun Slate
+        Server->>Fetcher: fetchAllVerifiedTop7Fixtures()
+        Fetcher->>ESPN: GET /scoreboard + active Mon–Sun dates (7 leagues)
+        ESPN-->>Fetcher: Verified events + embedded DraftKings odds
+        Fetcher->>Fetcher: Validate event, resolve canonical espn:id, de-vig odds
+    and 180-Day Completed Match Store
+        Server->>Fetcher: fetchVerifiedCompletedHistory90Days(180)
+        Fetcher->>ESPN: Calendar discovery + 10-worker pool (immutable past-day cache)
+        ESPN-->>Fetcher: 1,043+ completed Top 7 league results
     end
+
+    Server->>MLE: runWalkForwardEvaluation(180d samples)
+    MLE->>MLE: Warm-started weekly fits (adaptive L2 λ, half-life grid, OOS Temp T)
+    MLE-->>Server: WalkForwardEvaluationReport + liveLeagueModels (dc-mle-v2)
+    Server->>Engine: applyAdaptiveModelToFixtures(fixtures, liveLeagueModels)
+    Engine-->>Server: Calibrated 1X2/xG/Totals + +5% EV & Quarter-Kelly opportunities
+    Server->>Server: Lock immutable pre-match snapshots + build Market Value Board
 ```
 
 ---
 
-## 3. Dixon-Coles Inference & AI Verification Gate
+## 3. Unlocked Verified-ID AI Firewall
 
-Match probabilities and AI narratives are strictly decoupled from fixture creation. The AI model can **never** invent, guess, or reconstruct a match fixture.
+Match probabilities and AI narratives are strictly decoupled from fixture creation. AI Match Intel is unlocked for all users (no VIP gate), while the server-side firewall guarantees the LLM can **never** invent or analyze an unverified fixture.
 
 ```mermaid
 flowchart LR
@@ -107,7 +111,7 @@ flowchart LR
     Lookup -->|"Yes"| CacheHit{"Cached in<br/>aiReportsCache?"}
     CacheHit -->|"Yes"| ReturnCached["Return Cached Report<br/>(0 ms / 0 AI Tokens)"]
     CacheHit -->|"No"| KeyCheck{"GEMINI_API_KEY<br/>Configured?"}
-    KeyCheck -->|"Yes"| CallGemini["Call Gemini Flash API<br/>with Verified Fixture &<br/>Dixon-Coles Context"]
+    KeyCheck -->|"Yes"| CallGemini["Call Gemini Flash API<br/>with Verified Fixture &<br/>Calibrated dc-mle-v2 Context"]
     CallGemini -->|"Success"| StoreCache["Cache & Return<br/>AI Tactical Report"]
     CallGemini -->|"Quota / Network Error"| Fallback["Deterministic Statistical<br/>Report from Dixon-Coles"]
     KeyCheck -->|"No"| Fallback
@@ -116,35 +120,13 @@ flowchart LR
 
 ---
 
-## 4. Frontend Code-Splitting & Rendering Pipeline
+## 4. Owner Admin Security Architecture (`scrypt` + Bearer Auth)
 
-To keep initial page loads fast and interactions responsive across desktop and mobile devices, the React 19 frontend splits vendor dependencies, lazy-loads secondary tabs and modals, and defers search filtering.
+To eliminate hardcoded credentials while keeping self-hosting effortless, Owner Admin authentication (`server.ts`) supports two secure modes:
 
-```mermaid
-flowchart TB
-    Browser["Browser Requests /"] --> Entry["Core Bundle<br/>(App + Header + MatchPredictionsSummary)"]
-    Entry --> ParallelFetch["Parallel Initial Requests<br/>GET /api/fixtures (Brotli/Gzip)<br/>GET /api/fixtures/verification-status<br/>GET /api/admin/settings"]
-
-    subgraph Vendors["Vite Long-Term Cacheable Vendor Chunks"]
-        VReact["vendor-react<br/>(react, react-dom)"]
-        VIcons["vendor-icons<br/>(lucide-react)"]
-        VCharts["vendor-charts<br/>(recharts — loaded only by ML/History/Compare)"]
-        VMotion["vendor-motion<br/>(motion — loaded on demand)"]
-    end
-
-    Entry --> VReact
-    Entry --> VIcons
-
-    subgraph LazyRoutes["On-Demand Tab & Modal Chunks (React.lazy + Suspense)"]
-        TabStandings["Standings / Compare Tabs"] -->|"Lazy Fetch"| TeamsAPI["GET /api/teams<br/>(Removed ~185KB static data from client bundle)"]
-        TabML["ML Lab / History Tabs"] --> VCharts
-        ModalAnalysis["MatchAnalysisModal"] -->|"Mounted only when fixture selected"| AnalyzeAPI["POST /api/analyze/:id"]
-    end
-
-    Entry -->|"Tab Click / Modal Open"| LazyRoutes
-    ParallelFetch --> MemoPass["Single-Pass useMemo + useDeferredValue<br/>(Horizon Counts, Filter/Sort, Top Picks, KPIs)"]
-    MemoPass --> MemoCards["React.memo FixtureCard & TeamLogo<br/>(loading='lazy', decoding='async')"]
-```
+1. **Environment Override (`OWNER_ADMIN_PASSWORD`)**: When set in deployment secrets or `.env`, timing-safe SHA-256 comparison validates logins against the secret immediately.
+2. **First-Run Custom Setup**: When `OWNER_ADMIN_PASSWORD` is unset, the first owner visit to `/admin_setup` creates a custom password hashed with `crypto.scryptSync` + 16-byte random salt.
+3. **Protected Admin Routes**: Successful setup or login issues an 8-hour random 256-bit Bearer token validated by `requireAdminAuth`, with 15-minute sliding rate-limiting on failed attempts and zero default passwords anywhere in source or UI.
 
 ---
 
@@ -152,28 +134,31 @@ flowchart TB
 
 | Layer | Optimization | Architectural Impact |
 |---|---|---|
-| **Ingestion** | Parallel `Promise.allSettled` across all 7 leagues & matchday dates | Cuts full sync latency from 28 sequential HTTP round-trips down to ~2 concurrent round-trip waves |
-| **Ingestion** | Dynamic rolling calendar window (replaces hardcoded date filters) | Always fetches current and upcoming verified matchdays across all seasons |
-| **Concurrency** | In-flight sync deduplication (`activeSyncPromise`) + 60s background TTL loop | Prevents thundering-herd upstream fetches and keeps data fresh without blocking user requests |
-| **Math Engine** | Precomputed `FACTORIAL_LUT` (0!–12!) + O(1) indexed team lookup maps | Eliminates repeated factorial loops and O(N) team scans per fixture |
+| **Ingestion** | Parallel `Promise.allSettled` + dual-host ESPN failover (`site.web.api` → `site.api`) | Eliminates Akamai `403` bursts and loads active week in ~400ms |
+| **Historical Store** | Calendar discovery + 10-worker pool + immutable finalized-day cache | 180-day store warms cleanly; 5-minute incremental refreshes query only last 2 UTC days |
+| **MLE Solver** | Warm-started weekly optimizer + pre-bucketed evaluation weeks + `FACTORIAL_LUT` | Runs full multi-ridge & multi-half-life walk-forward grid across 1,043 matches in `~1.2s` |
+| **Odds Pipeline** | Zero-extra-request DraftKings odds extraction from ESPN scoreboard JSON | Live 1X2 & O/U 2.5 odds + de-vigging + EV/Kelly with zero additional network latency |
 | **Network** | Native Node `zlib` Brotli (`br`) & Gzip compression middleware on `/api/*` | Compresses JSON API payloads by ~70–85% with zero extra npm dependencies |
 | **HTTP Caching** | `Cache-Control` with `stale-while-revalidate` + 1-year `immutable` `/assets` | Enables instant repeat navigation and CDN/browser edge caching |
-| **Client Bundle** | Decoupled `leaguesConfig.ts` + lazy `/api/teams` + `React.lazy` tabs/modals + Vite `manualChunks` | Strips ~185 KB of static team/H2H tables and heavy chart libraries from initial page load |
-| **UI Responsiveness** | `React.memo`, `useDeferredValue`, single-pass `useMemo`, `AbortController` | Eliminates stale race conditions, unnecessary re-renders, and typing lag during search/filtering |
+| **Client Bundle** | Decoupled `leaguesConfig.ts` + lazy `/api/teams` + `React.lazy` tabs/modals + Vite `manualChunks` | Strips ~185 KB of static team/H2H data and Recharts from initial dashboard paint |
 
 ---
 
-## 6. Core REST API Surface
+## 6. Core REST API Surface (v2.0.0)
 
-| Method | Endpoint | Caching / Behavior | Purpose |
+| Method | Endpoint | Auth / Caching | Purpose |
 |---|---|---|---|
-| `GET` | `/api/health` | No-store | Server status, `cachedFixturesCount`, `lastSyncDurationMs`, Gemini readiness |
-| `GET` | `/api/fixtures/verification-status` | Live audit | Returns `STRICT_OFFICIAL_ONLY` policy proof and per-league verified counts |
-| `GET` | `/api/fixtures` | `max-age=60, swr=120` + `br/gzip` | Returns verified Top 7 fixtures filtered by `leagueId`, `weekend`, `horizon` |
-| `GET` | `/api/leagues` | `max-age=300, swr=600` + `br/gzip` | Returns Top 7 European leagues metadata |
-| `GET` | `/api/teams` | `max-age=300, swr=600` + `br/gzip` | Lazy-loaded team directory (optional `?leagueId=`) for Standings & Compare |
+| `GET` | `/api/health` | `no-cache` | Server status, cached fixture/history counts, sync timings, Gemini readiness |
+| `GET` | `/api/fixtures/verification-status` | Live audit | `STRICT_OFFICIAL_ONLY` policy proof and per-league verified counts |
+| `GET` | `/api/fixtures` | `max-age=60, swr=120` + `br/gzip` | Active Mon–Sun verified fixtures with calibrated `dc-mle-v2` metrics & live DraftKings odds |
+| `GET` | `/api/leagues` / `/api/teams` | `max-age=300, swr=600` + `br/gzip` | Top 7 leagues metadata & lazy-loaded team directory |
 | `GET` | `/api/standings/:leagueId` | `max-age=300, swr=600` + `br/gzip` | League table and standings ratings |
 | `GET` | `/api/compare` | Live compute | Cross-league Dixon-Coles simulation (`?team1=ars&team2=rma`) |
-| `POST` | `/api/analyze/:fixtureId` | Verified-ID gated + cached | Generates or retrieves cached Gemini / deterministic tactical breakdown |
-| `POST` | `/api/jobs/trigger-refresh` | Deduplicated | Triggers a verified ESPN resync across all 7 leagues |
-| `GET` | `/api/model/metrics` | Compressed JSON | Returns backtest Brier score, log-loss, calibration curve, and feature weights |
+| `POST` | `/api/analyze/:fixtureId` | Verified-ID gated + cached | Unlocked Gemini / deterministic tactical breakdown |
+| `GET` | `/api/model/lab` | `no-cache` | Full walk-forward evaluation (RPS, Log-Loss, Brier, ECE, Temperature $T$, team ratings, snapshots, Market Edge EV board) |
+| `POST` | `/api/model/retrain` | Live compute | Refit `dc-mle-v2` with `"auto"` or manual `halfLifeDays` (`21–540`) |
+| `GET` | `/api/model/metrics` | `no-cache` | Live out-of-sample summary metrics (backwards-compatible shape) |
+| `GET` | `/api/predictions/history` | `max-age=120, swr=300` + `br/gzip` | Rolling 90-day live ESPN graded ledger + summary analytics |
+| `POST` | `/api/predictions/history/sync` | `no-store` | Trigger incremental ESPN completed-match sync |
+| `GET/POST` | `/api/admin/auth/*` | Public / `Bearer` | Owner Admin `status`, first-run `setup`, `login`, `change-password`, `logout` |
+| `GET/POST` | `/api/admin/settings` & `/stats` | `GET` public / `POST` `Bearer` | Admin configuration, cache telemetry & verified resync triggers |

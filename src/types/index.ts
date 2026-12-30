@@ -31,6 +31,7 @@ export interface MatchFormItem {
 
 export interface Team {
   id: string;
+  espnTeamId?: string;
   name: string;
   shortName: string;
   leagueId: LeagueId;
@@ -177,6 +178,53 @@ export interface DetailedMarketPredictions {
   secondaryRecommendedBets: RecommendedBet[];
 }
 
+export type ModelVersion = 'dc-mle-v2' | 'static-v1' | 'naive-v0';
+
+export interface MarketOddsSnapshot {
+  provider: string; // e.g. "DraftKings"
+  homeDecimalOdds: number;
+  drawDecimalOdds: number;
+  awayDecimalOdds: number;
+  homeOpenOdds?: number;
+  drawOpenOdds?: number;
+  awayOpenOdds?: number;
+  // De-vigged market implied probabilities (0 - 100%)
+  homeImpliedProb: number;
+  drawImpliedProb: number;
+  awayImpliedProb: number;
+  overroundPct: number; // e.g. 5.4%
+  over2_5DecimalOdds?: number;
+  under2_5DecimalOdds?: number;
+  over2_5ImpliedProb?: number;
+  under2_5ImpliedProb?: number;
+}
+
+export interface MarketValueOpportunity {
+  marketCode: '1' | 'X' | '2' | 'Over 2.5' | 'Under 2.5';
+  selection: string;
+  modelProbPct: number;
+  marketProbPct: number; // de-vigged
+  marketOdds: number;
+  fairOdds: number;
+  expectedValuePct: number; // e.g. +7.4%
+  quarterKellyPct: number;  // 0.25x Kelly capped at 3.0%
+}
+
+export interface ModelPredictionMeta {
+  modelVersion: ModelVersion;
+  halfLifeDays?: number;
+  temperatureScale?: number;
+  leagueRidgeLambda?: number;
+  effectiveHomeMatches?: number;
+  effectiveAwayMatches?: number;
+  homeAttackAlpha?: number;
+  homeDefenseBeta?: number;
+  awayAttackAlpha?: number;
+  awayDefenseBeta?: number;
+  leagueHomeAdvantageGamma?: number;
+  leagueRho?: number;
+}
+
 export interface MatchMetrics {
   homeWinProb: number;      // 0 - 100
   drawProb: number;         // 0 - 100
@@ -199,6 +247,8 @@ export interface MatchMetrics {
   topFactors: ContributingFactor[];
   historicalContext?: HistoricalTrendContext;
   detailedMarkets?: DetailedMarketPredictions;
+  modelMeta?: ModelPredictionMeta;
+  valueOpportunities?: MarketValueOpportunity[];
 }
 
 export interface FixtureVerification {
@@ -244,8 +294,9 @@ export interface Fixture {
     awayGoals: number;
   };
 
-  // Explicit verification integrity metadata
+  // Explicit verification integrity metadata & optional live sportsbook odds
   verification?: FixtureVerification;
+  marketOdds?: MarketOddsSnapshot;
 }
 
 export interface KeyMatchup {
@@ -272,13 +323,203 @@ export interface AIMatchAnalysisReport {
   predictedMatchFlow: string;
 }
 
+export interface CalibrationBin {
+  binLabel: string;
+  binCenter: number;       // 0 - 100%
+  predictedProb: number;   // avg predicted %
+  observedFreq: number;    // actual outcome %
+  count: number;
+}
+
+export interface ProperScoringMetrics {
+  sampleCount: number;
+  accuracy1x2: number;     // % (0 - 100)
+  rps: number;             // Ranked Probability Score (0 - 1, lower is better)
+  logLoss: number;         // Multi-class cross-entropy (lower is better)
+  brierScore: number;      // 3-way Brier sum((p_k - y_k)^2) (0 - 2, lower is better)
+  ece: number;             // Expected Calibration Error % (lower is better)
+  goalMae: number;         // Mean Absolute Error on total goals
+  drawRatePredicted: number; // %
+  drawRateObserved: number;  // %
+  calibrationBins: CalibrationBin[];
+}
+
+export interface HalfLifeTrialResult {
+  halfLifeDays: number;
+  xiDecayPerDay: number;
+  rps: number;
+  logLoss: number;
+  brierScore: number;
+  accuracy1x2: number;
+  isSelected: boolean;
+}
+
+export interface TeamFittedRating {
+  teamKey: string;
+  teamName: string;
+  leagueId: LeagueId;
+  leagueName: string;
+  attackAlpha: number;       // log-scale attack parameter
+  defenseBeta: number;       // log-scale defense strength (higher = stronger defense)
+  netStrength: number;       // alpha + beta
+  attackScore100: number;    // scaled 40-98 for readability
+  defenseScore100: number;   // scaled 40-98 for readability
+  matchesPlayed: number;
+  effectiveMatches: number;  // sum of decay weights for this club
+  goalsFor: number;
+  goalsAgainst: number;
+}
+
+export interface LeagueEvaluationSummary {
+  leagueId: LeagueId;
+  leagueName: string;
+  trainingMatches: number;
+  evaluatedMatches: number;
+  avgHomeGoals: number;
+  avgAwayGoals: number;
+  homeAdvantageGamma: number;
+  homeAdvantageMult: number;
+  rho: number;
+  ridgeLambda: number;
+  converged: boolean;
+  iterations: number;
+  dcMle: {
+    rps: number;
+    logLoss: number;
+    brierScore: number;
+    accuracy1x2: number;
+  };
+  staticV1: {
+    rps: number;
+    logLoss: number;
+    brierScore: number;
+    accuracy1x2: number;
+  };
+  naiveV0: {
+    rps: number;
+    logLoss: number;
+    brierScore: number;
+    accuracy1x2: number;
+  };
+  rpsDeltaVsStatic: number;
+}
+
+export interface RollingRpsPoint {
+  weekStart: string;
+  matches: number;
+  dcMleRps: number;
+  staticRps: number;
+  naiveRps: number;
+}
+
+export interface PreMatchSnapshotRecord {
+  snapshotKey: string;
+  fixtureId: string;
+  leagueId: LeagueId;
+  matchName: string;
+  kickoffDate: string;
+  modelVersion: ModelVersion;
+  capturedAt: string;
+  homeWinProb: number;
+  drawProb: number;
+  awayWinProb: number;
+  homeExpectedGoals: number;
+  awayExpectedGoals: number;
+  topPickCode: string;
+  topPickProb: number;
+  marketOddsProvider?: string;
+  bestEvPct?: number;
+  settled: boolean;
+}
+
+export interface MarketValueBoardEntry {
+  fixtureId: string;
+  leagueId: LeagueId;
+  matchName: string;
+  kickoffDate: string;
+  kickoffTime: string;
+  marketCode: '1' | 'X' | '2' | 'Over 2.5' | 'Under 2.5';
+  selection: string;
+  modelProbPct: number;
+  marketProbPct: number;
+  marketOdds: number;
+  fairOdds: number;
+  expectedValuePct: number;
+  quarterKellyPct: number;
+}
+
+export interface WalkForwardEvaluationReport {
+  status: 'ready' | 'warming' | 'insufficient_data';
+  generatedAt: string;
+  computeDurationMs: number;
+  activeModelVersion: ModelVersion;
+  trainingWindowDays: number;
+  trainingStartDate: string;
+  trainingEndDate: string;
+  evaluationStartDate: string;
+  evaluationEndDate: string;
+  totalMatchesInStore: number;
+  warmupMatchesCount: number;
+  evaluatedMatchesCount: number;
+  selectedHalfLifeDays: number;
+  xiDecayPerDay: number;
+  ridgeLambda: number;
+  temperatureScale: number;
+  halfLifeMode: 'auto' | 'manual';
+  halfLifeTrials: HalfLifeTrialResult[];
+  models: {
+    dcMle: ProperScoringMetrics;
+    staticV1: ProperScoringMetrics;
+    naiveV0: ProperScoringMetrics;
+  };
+  deltasVsStatic: {
+    rps: number;
+    logLoss: number;
+    brierScore: number;
+    accuracy1x2: number;
+    ece: number;
+    goalMae: number;
+  };
+  deltasVsNaive: {
+    rps: number;
+    logLoss: number;
+    brierScore: number;
+    accuracy1x2: number;
+  };
+  calibrationComparison: {
+    binLabel: string;
+    binCenter: number;
+    ideal: number;
+    dcMleFreq: number | null;
+    staticFreq: number | null;
+    count: number;
+  }[];
+  rollingTimeline: RollingRpsPoint[];
+  leagueSummaries: LeagueEvaluationSummary[];
+  teamRatings: TeamFittedRating[];
+  preMatchSnapshots: {
+    totalLocked: number;
+    pendingUpcoming: number;
+    recent: PreMatchSnapshotRecord[];
+  };
+  marketValueBoard?: {
+    provider: string;
+    fixturesWithOddsCount: number;
+    evThresholdPct: number;
+    opportunities: MarketValueBoardEntry[];
+  };
+}
+
 export interface ModelPerformanceMetrics {
   modelName: string;
+  modelVersion?: ModelVersion;
   lastRetrained: string;
-  accuracy: number;        // e.g. 68.4%
-  logLoss: number;         // e.g. 0.892
-  brierScore: number;      // e.g. 0.184
-  calibrationScore: number; // e.g. 0.94
+  accuracy: number;        // e.g. 54.2%
+  logLoss: number;         // e.g. 0.992
+  brierScore: number;      // e.g. 0.584
+  rps?: number;            // e.g. 0.204
+  ece?: number;            // e.g. 2.8%
+  calibrationScore: number; // e.g. 0.97
   testedMatchesCount: number;
   featureImportances: { feature: string; importance: number }[];
   calibrationPoints: { predictedProb: number; actualFreq: number }[];
@@ -382,6 +623,7 @@ export interface PredictionHistoryRecord {
   // Analytical Post-Match Notes & Source Verification
   analysisNote: string;
   isModelPick: boolean;
+  modelVersion?: ModelVersion;
   loggedAt: string;
   verification?: {
     source: string;

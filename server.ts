@@ -7,17 +7,36 @@
  */
 import express from 'express';
 import path from 'path';
+import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { GoogleGenAI, Type } from '@google/genai';
 
 import { LEAGUES, TEAMS, MOCK_MODEL_PERFORMANCE, MOCK_SYSTEM_JOBS } from './src/data/mockDatabase.ts';
 import {
+  applyAdaptiveModelToFixtures,
   fetchAllVerifiedTop7Fixtures,
   fetchVerifiedCompletedHistory90Days,
   TOP_7_VERIFIED_LEAGUES
 } from './src/services/verifiedFixtureService.ts';
+import {
+  CompletedMatchSample,
+  DEFAULT_EV_THRESHOLD_PCT,
+  DEFAULT_RIDGE_LAMBDA,
+  LeagueDixonColesModel,
+  runWalkForwardEvaluation
+} from './src/services/dixonColesMle.ts';
 import { computeMatchMetrics } from './src/services/analyticsEngine.ts';
-import { AIMatchAnalysisReport, Fixture, League, PredictionHistoryRecord, Team } from './src/types/index.ts';
+import {
+  AIMatchAnalysisReport,
+  Fixture,
+  League,
+  MarketValueBoardEntry,
+  ModelPerformanceMetrics,
+  PreMatchSnapshotRecord,
+  PredictionHistoryRecord,
+  Team,
+  WalkForwardEvaluationReport
+} from './src/types/index.ts';
 import { getRelativeDateStr, getMondayOfWeek, parseDateString, getWeeklyForecastRanges } from './src/utils/dateUtils.ts';
 import { computePerformanceSummary } from './src/data/predictionHistoryData.ts';
 
@@ -73,14 +92,173 @@ let isFixtureDataUnavailable: boolean = false;
 let lastSyncError: string | null = null;
 const aiReportsCache: Record<string, AIMatchAnalysisReport> = {};
 
-// Live 90-day verified completed-match history cache (Top 7 leagues, zero static/mock records)
+// Live 180-day verified completed-match store + 90-day prediction history view (Top 7 leagues)
 let predictionHistoryCache: PredictionHistoryRecord[] = [];
+let mleMatchSamplesCache: CompletedMatchSample[] = [];
 let historyLastSyncedAt: string | null = null;
 let historyWindowStartDate: string | null = null;
 let historyWindowEndDate: string | null = null;
+let mleWindowStartDate: string | null = null;
+let mleWindowEndDate: string | null = null;
 let historyLastSyncDurationMs = 0;
 let isHistoryUnavailable = false;
 let historySyncError: string | null = null;
+
+// Adaptive Time-Weighted Dixon-Coles MLE & Walk-Forward Evaluation State
+const MLE_TRAINING_WINDOW_DAYS = 180;
+let liveLeagueModelsCache: Record<string, LeagueDixonColesModel> = {};
+let walkForwardReportCache: WalkForwardEvaluationReport | null = null;
+let liveCompatModelMetricsCache: ModelPerformanceMetrics | null = null;
+let modelHalfLifeOverrideDays: number | null = null;
+let lastEvaluatedSampleSignature = '';
+
+// Immutable pre-match snapshot ledger (keyed by `${modelVersion}:${fixtureId}`)
+// Locks pre-match probabilities before kickoff; never retroactively overwritten when models upgrade.
+const preMatchSnapshotLedger = new Map<string, PreMatchSnapshotRecord>();
+
+function capturePreMatchSnapshots(fixtures: Fixture[]): void {
+  const nowIso = new Date().toISOString();
+  for (const f of fixtures) {
+    const isUpcoming = f.status === 'upcoming';
+    const version = f.metrics.modelMeta?.modelVersion || 'static-v1';
+    const key = `${version}:${f.id}`;
+    if (!isUpcoming) {
+      const existing = preMatchSnapshotLedger.get(key);
+      if (existing && !existing.settled) {
+        preMatchSnapshotLedger.set(key, { ...existing, settled: true });
+      }
+      continue;
+    }
+    if (preMatchSnapshotLedger.has(key)) continue;
+
+    const topPick = f.metrics.detailedMarkets?.bestRecommendedBet;
+    preMatchSnapshotLedger.set(key, {
+      snapshotKey: key,
+      fixtureId: f.id,
+      leagueId: f.leagueId,
+      matchName: `${f.homeTeam.name} vs ${f.awayTeam.name}`,
+      kickoffDate: f.kickoffDate,
+      modelVersion: version,
+      capturedAt: nowIso,
+      homeWinProb: f.metrics.homeWinProb,
+      drawProb: f.metrics.drawProb,
+      awayWinProb: f.metrics.awayWinProb,
+      homeExpectedGoals: f.metrics.homeExpectedGoals,
+      awayExpectedGoals: f.metrics.awayExpectedGoals,
+      topPickCode: topPick?.marketCode || (f.metrics.homeWinProb >= f.metrics.awayWinProb ? '1' : '2'),
+      topPickProb: topPick?.confidenceScore ?? f.metrics.confidenceScore,
+      marketOddsProvider: f.marketOdds?.provider,
+      bestEvPct: f.metrics.valueOpportunities?.[0]?.expectedValuePct,
+      settled: false
+    });
+  }
+}
+
+function getOrderedSnapshots(): PreMatchSnapshotRecord[] {
+  return Array.from(preMatchSnapshotLedger.values()).sort(
+    (a, b) => b.capturedAt.localeCompare(a.capturedAt) || b.kickoffDate.localeCompare(a.kickoffDate)
+  );
+}
+
+function buildMarketValueBoard(fixtures: Fixture[]): NonNullable<WalkForwardEvaluationReport['marketValueBoard']> {
+  let provider = 'DraftKings';
+  let fixturesWithOddsCount = 0;
+  const opportunities: MarketValueBoardEntry[] = [];
+
+  for (const f of fixtures) {
+    if (f.status !== 'upcoming' || !f.marketOdds) continue;
+    fixturesWithOddsCount += 1;
+    if (f.marketOdds.provider) {
+      provider = f.marketOdds.provider;
+    }
+    const opps = f.metrics.valueOpportunities || [];
+    for (const opp of opps) {
+      opportunities.push({
+        fixtureId: f.id,
+        leagueId: f.leagueId,
+        matchName: `${f.homeTeam.name} vs ${f.awayTeam.name}`,
+        kickoffDate: f.kickoffDate,
+        kickoffTime: f.kickoffTime,
+        marketCode: opp.marketCode,
+        selection: opp.selection,
+        modelProbPct: opp.modelProbPct,
+        marketProbPct: opp.marketProbPct,
+        marketOdds: opp.marketOdds,
+        fairOdds: opp.fairOdds,
+        expectedValuePct: opp.expectedValuePct,
+        quarterKellyPct: opp.quarterKellyPct
+      });
+    }
+  }
+
+  opportunities.sort((a, b) => b.expectedValuePct - a.expectedValuePct);
+  return {
+    provider,
+    fixturesWithOddsCount,
+    evThresholdPct: DEFAULT_EV_THRESHOLD_PCT,
+    opportunities
+  };
+}
+
+function recomputeAdaptiveMleAndEvaluation(force: boolean = false): WalkForwardEvaluationReport | null {
+  if (mleMatchSamplesCache.length === 0) return walkForwardReportCache;
+
+  const lastSampleId = mleMatchSamplesCache[mleMatchSamplesCache.length - 1]?.eventId || '';
+  const signature = `${mleMatchSamplesCache.length}:${lastSampleId}:${modelHalfLifeOverrideDays ?? 'auto'}`;
+  if (!force && signature === lastEvaluatedSampleSignature && walkForwardReportCache) {
+    const orderedSnaps = getOrderedSnapshots();
+    walkForwardReportCache = {
+      ...walkForwardReportCache,
+      preMatchSnapshots: {
+        totalLocked: orderedSnaps.length,
+        pendingUpcoming: orderedSnaps.filter((s) => !s.settled).length,
+        recent: orderedSnaps.slice(0, 12)
+      },
+      marketValueBoard: buildMarketValueBoard(allFixturesCache)
+    };
+    return walkForwardReportCache;
+  }
+
+  const orderedSnaps = getOrderedSnapshots();
+  const result = runWalkForwardEvaluation(mleMatchSamplesCache, {
+    trainingWindowDays: MLE_TRAINING_WINDOW_DAYS,
+    windowStartDate: mleWindowStartDate || getRelativeDateStr(-MLE_TRAINING_WINDOW_DAYS),
+    windowEndDate: mleWindowEndDate || getRelativeDateStr(0),
+    overrideHalfLifeDays: modelHalfLifeOverrideDays,
+    preMatchSnapshots: orderedSnaps
+  });
+
+  liveLeagueModelsCache = result.liveLeagueModels;
+  walkForwardReportCache = result.report;
+  liveCompatModelMetricsCache = result.compatMetrics;
+  lastEvaluatedSampleSignature = signature;
+
+  // Upgrade active Mon–Sun fixtures with converged dc-mle-v2 parameters
+  if (allFixturesCache.length > 0 && Object.keys(liveLeagueModelsCache).length > 0) {
+    allFixturesCache = applyAdaptiveModelToFixtures(allFixturesCache, liveLeagueModelsCache);
+    capturePreMatchSnapshots(allFixturesCache);
+    const refreshedSnaps = getOrderedSnapshots();
+    walkForwardReportCache = {
+      ...walkForwardReportCache,
+      preMatchSnapshots: {
+        totalLocked: refreshedSnaps.length,
+        pendingUpcoming: refreshedSnaps.filter((s) => !s.settled).length,
+        recent: refreshedSnaps.slice(0, 12)
+      },
+      marketValueBoard: buildMarketValueBoard(allFixturesCache)
+    };
+  } else {
+    walkForwardReportCache = {
+      ...walkForwardReportCache,
+      marketValueBoard: buildMarketValueBoard(allFixturesCache)
+    };
+  }
+
+  console.log(
+    `🧠 [AdaptiveMLE] Refit complete (${result.report.evaluatedMatchesCount} OOS matches, hl=${result.report.selectedHalfLifeDays}d, λ=${result.report.ridgeLambda}, T=${result.report.temperatureScale.toFixed(2)}, dc-mle-v2 RPS=${result.report.models.dcMle.rps} / ECE=${result.report.models.dcMle.ece}% vs static RPS=${result.report.models.staticV1.rps}) in ${result.report.computeDurationMs}ms.`
+  );
+  return walkForwardReportCache;
+}
 
 // Site Owner Admin Settings & Caching/Cost Reduction Stats
 const adminSettings = {
@@ -151,13 +329,17 @@ function syncLiveFixtures(): Promise<void> {
       lastSyncDurationMs = Date.now() - t0;
 
       if (verified && verified.length > 0) {
-        allFixturesCache = verified;
+        allFixturesCache =
+          Object.keys(liveLeagueModelsCache).length > 0
+            ? applyAdaptiveModelToFixtures(verified, liveLeagueModelsCache)
+            : verified;
+        capturePreMatchSnapshots(allFixturesCache);
         isFixtureDataUnavailable = false;
         lastSyncError = null;
         cacheStats.lastSyncTimestamp = new Date().toISOString();
         cacheStats.liveSyncHits += 1;
         console.log(
-          `🛡️ [Verified Fixture Pipeline] Active verified fixtures: ${verified.length} matches across all 7 leagues (${lastSyncDurationMs}ms).`
+          `🛡️ [Verified Fixture Pipeline] Active verified fixtures: ${allFixturesCache.length} matches across all 7 leagues (${lastSyncDurationMs}ms).`
         );
       } else {
         if (allFixturesCache.length === 0) {
@@ -195,19 +377,24 @@ function syncVerifiedPredictionHistory(): Promise<void> {
   activeHistorySyncPromise = (async () => {
     const t0 = Date.now();
     try {
-      const result = await fetchVerifiedCompletedHistory90Days(90);
+      const result = await fetchVerifiedCompletedHistory90Days(MLE_TRAINING_WINDOW_DAYS);
       historyLastSyncDurationMs = Date.now() - t0;
-      historyWindowStartDate = result.windowStartDate;
+      mleWindowStartDate = result.windowStartDate;
+      mleWindowEndDate = result.windowEndDate;
+      const history90Start = getRelativeDateStr(-90);
+      historyWindowStartDate = history90Start;
       historyWindowEndDate = result.windowEndDate;
 
       if (result.records.length > 0) {
-        predictionHistoryCache = result.records;
+        mleMatchSamplesCache = result.matchSamples;
+        predictionHistoryCache = result.records.filter((r) => r.date >= history90Start);
         historyLastSyncedAt = new Date().toISOString();
         isHistoryUnavailable = false;
         historySyncError = null;
+        recomputeAdaptiveMleAndEvaluation(false);
       } else if (predictionHistoryCache.length === 0) {
         isHistoryUnavailable = true;
-        historySyncError = 'No completed official matches returned from ESPN for the 90-day window.';
+        historySyncError = 'No completed official matches returned from ESPN for the 180-day store.';
       }
     } catch (err: any) {
       historyLastSyncDurationMs = Date.now() - t0;
@@ -689,9 +876,103 @@ app.get('/api/reports/digest', (req, res) => {
   });
 });
 
-// Machine Learning Model Diagnostics & Performance Metrics
-app.get('/api/model/metrics', (req, res) => {
-  res.json(MOCK_MODEL_PERFORMANCE);
+// Machine Learning Model Diagnostics & Live Out-of-Sample Metrics
+app.get('/api/model/metrics', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  if (!liveCompatModelMetricsCache && mleMatchSamplesCache.length === 0) {
+    try {
+      await (activeHistorySyncPromise || initialHistorySyncPromise || syncVerifiedPredictionHistory());
+    } catch (_) {}
+  }
+  if (liveCompatModelMetricsCache) {
+    return res.json(liveCompatModelMetricsCache);
+  }
+  return res.json(MOCK_MODEL_PERFORMANCE);
+});
+
+// Full Phase 2 Walk-Forward Evaluation & Adaptive Dixon-Coles MLE Lab Report
+app.get('/api/model/lab', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  if (!walkForwardReportCache) {
+    try {
+      await (activeHistorySyncPromise || initialHistorySyncPromise || syncVerifiedPredictionHistory());
+    } catch (_) {}
+  }
+  if (walkForwardReportCache) {
+    const orderedSnaps = getOrderedSnapshots();
+    return res.json({
+      ...walkForwardReportCache,
+      preMatchSnapshots: {
+        totalLocked: orderedSnaps.length,
+        pendingUpcoming: orderedSnaps.filter((s) => !s.settled).length,
+        recent: orderedSnaps.slice(0, 12)
+      },
+      marketValueBoard: buildMarketValueBoard(allFixturesCache)
+    });
+  }
+  return res.json({
+    status: 'warming',
+    generatedAt: new Date().toISOString(),
+    computeDurationMs: 0,
+    activeModelVersion: 'static-v1',
+    trainingWindowDays: MLE_TRAINING_WINDOW_DAYS,
+    trainingStartDate: mleWindowStartDate || getRelativeDateStr(-MLE_TRAINING_WINDOW_DAYS),
+    trainingEndDate: mleWindowEndDate || getRelativeDateStr(0),
+    evaluationStartDate: '',
+    evaluationEndDate: '',
+    totalMatchesInStore: mleMatchSamplesCache.length,
+    warmupMatchesCount: 0,
+    evaluatedMatchesCount: 0,
+    selectedHalfLifeDays: 210,
+    xiDecayPerDay: Number((Math.LN2 / 210).toFixed(6)),
+    ridgeLambda: DEFAULT_RIDGE_LAMBDA,
+    temperatureScale: 1.0,
+    halfLifeMode: 'auto',
+    halfLifeTrials: [],
+    models: null,
+    deltasVsStatic: null,
+    deltasVsNaive: null,
+    calibrationComparison: [],
+    rollingTimeline: [],
+    leagueSummaries: [],
+    teamRatings: [],
+    preMatchSnapshots: {
+      totalLocked: preMatchSnapshotLedger.size,
+      pendingUpcoming: 0,
+      recent: []
+    },
+    marketValueBoard: buildMarketValueBoard(allFixturesCache)
+  });
+});
+
+// Trigger Immediate MLE Refit & Walk-Forward Re-Evaluation (supports auto or custom half-life)
+app.post('/api/model/retrain', async (req, res) => {
+  try {
+    const rawHalfLife = req.body?.halfLifeDays;
+    if (rawHalfLife === 'auto' || rawHalfLife === null || rawHalfLife === undefined) {
+      modelHalfLifeOverrideDays = null;
+    } else if (
+      typeof rawHalfLife === 'number' &&
+      Number.isFinite(rawHalfLife) &&
+      rawHalfLife >= 21 &&
+      rawHalfLife <= 540
+    ) {
+      modelHalfLifeOverrideDays = Math.round(rawHalfLife);
+    } else {
+      return res.status(400).json({ error: 'halfLifeDays must be "auto" or a number between 21 and 540.' });
+    }
+
+    if (mleMatchSamplesCache.length === 0) {
+      await syncVerifiedPredictionHistory();
+    }
+    const report = recomputeAdaptiveMleAndEvaluation(true);
+    if (!report) {
+      return res.status(503).json({ error: 'Completed match store is still warming up. Try again shortly.' });
+    }
+    return res.json(report);
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Model refit failed.', details: err?.message });
+  }
 });
 
 // Data Engineering Job Logs
@@ -797,10 +1078,250 @@ app.post('/api/predictions/history/reset', async (_req, res) => {
   });
 });
 
-// --- SITE OWNER ADMIN & COST OPTIMIZATION API ROUTES ---
+// --- SITE OWNER ADMIN AUTHENTICATION & COST OPTIMIZATION API ROUTES ---
 
-// Get Site Settings & Optimization Stats
-app.get('/api/admin/settings', (req, res) => {
+interface ClaimedAdminCredential {
+  salt: string;
+  hashHex: string;
+}
+
+const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const ADMIN_MAX_FAILED_ATTEMPTS = 10;
+
+let claimedAdminCredential: ClaimedAdminCredential | null = null;
+const adminSessions = new Map<string, { expiresAt: number }>();
+const adminLoginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function getConfiguredEnvAdminPassword(): string | null {
+  const raw = process.env.OWNER_ADMIN_PASSWORD;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function getAdminAuthSource(): 'env' | 'claimed' | 'unconfigured' {
+  if (getConfiguredEnvAdminPassword()) return 'env';
+  if (claimedAdminCredential) return 'claimed';
+  return 'unconfigured';
+}
+
+function hashAdminPassword(password: string): ClaimedAdminCredential {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hashHex: derived };
+}
+
+function verifyAdminPassword(candidate: string): boolean {
+  const envPassword = getConfiguredEnvAdminPassword();
+  if (envPassword) {
+    const a = crypto.createHash('sha256').update(candidate, 'utf8').digest();
+    const b = crypto.createHash('sha256').update(envPassword, 'utf8').digest();
+    return crypto.timingSafeEqual(a, b);
+  }
+  if (!claimedAdminCredential) {
+    return false;
+  }
+  const derived = crypto.scryptSync(candidate, claimedAdminCredential.salt, 64);
+  const stored = Buffer.from(claimedAdminCredential.hashHex, 'hex');
+  if (derived.length !== stored.length) return false;
+  return crypto.timingSafeEqual(derived, stored);
+}
+
+function issueAdminSessionToken(): string {
+  const now = Date.now();
+  for (const [token, session] of adminSessions.entries()) {
+    if (session.expiresAt <= now) {
+      adminSessions.delete(token);
+    }
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  adminSessions.set(token, { expiresAt: now + ADMIN_SESSION_TTL_MS });
+  return token;
+}
+
+function extractBearerToken(req: express.Request): string | null {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string' || !header.startsWith('Bearer ')) return null;
+  const token = header.slice('Bearer '.length).trim();
+  return token.length > 0 ? token : null;
+}
+
+function requireAdminAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const token = extractBearerToken(req);
+  if (!token) {
+    return res.status(401).json({ error: 'Owner authentication required.' });
+  }
+  const session = adminSessions.get(token);
+  if (!session || session.expiresAt <= Date.now()) {
+    if (session) adminSessions.delete(token);
+    return res.status(401).json({ error: 'Admin session expired. Please sign in again.' });
+  }
+  return next();
+}
+
+function sanitizeSafeHttpUrl(candidate: unknown, fallback: string): string {
+  if (typeof candidate !== 'string') return fallback;
+  const trimmed = candidate.trim();
+  if (!trimmed) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Reject invalid URLs
+  }
+  return fallback;
+}
+
+function sanitizeAdPatch(
+  current: typeof adminSettings.leftAd,
+  patch: Record<string, unknown>
+): typeof adminSettings.leftAd {
+  return {
+    ...current,
+    enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
+    sponsorName: typeof patch.sponsorName === 'string' ? patch.sponsorName.slice(0, 120) : current.sponsorName,
+    badge: typeof patch.badge === 'string' ? patch.badge.slice(0, 80) : current.badge,
+    title: typeof patch.title === 'string' ? patch.title.slice(0, 140) : current.title,
+    subtitle: typeof patch.subtitle === 'string' ? patch.subtitle.slice(0, 280) : current.subtitle,
+    ctaText: typeof patch.ctaText === 'string' ? patch.ctaText.slice(0, 60) : current.ctaText,
+    ctaUrl: sanitizeSafeHttpUrl(patch.ctaUrl, current.ctaUrl)
+  };
+}
+
+// Check Owner Admin auth setup status (never exposes passwords or hints)
+app.get('/api/admin/auth/status', (_req, res) => {
+  const source = getAdminAuthSource();
+  res.json({
+    configured: source !== 'unconfigured',
+    source
+  });
+});
+
+// One-time first-run Owner Admin password claim/setup (locks itself once claimed or when OWNER_ADMIN_PASSWORD env is set)
+app.post('/api/admin/auth/setup', (req, res) => {
+  const source = getAdminAuthSource();
+  if (source !== 'unconfigured') {
+    return res.status(409).json({
+      error: 'Owner password is already configured. Please sign in with your password.'
+    });
+  }
+
+  const { password, confirmPassword } = req.body || {};
+  if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+    return res.status(400).json({
+      error: 'Choose a password between 8 and 128 characters.'
+    });
+  }
+  if (typeof confirmPassword === 'string' && password !== confirmPassword) {
+    return res.status(400).json({
+      error: 'Passwords do not match.'
+    });
+  }
+
+  claimedAdminCredential = hashAdminPassword(password);
+  const token = issueAdminSessionToken();
+  return res.json({
+    success: true,
+    token,
+    source: 'claimed'
+  });
+});
+
+// Owner Admin Login (server-side verification + rate limiting)
+app.post('/api/admin/auth/login', (req, res) => {
+  const source = getAdminAuthSource();
+  if (source === 'unconfigured') {
+    return res.status(409).json({
+      error: 'No owner password has been set yet. Create your owner password first.',
+      needsSetup: true
+    });
+  }
+
+  const clientKey = String(req.ip || req.socket.remoteAddress || 'unknown');
+  const now = Date.now();
+  const attempt = adminLoginAttempts.get(clientKey);
+  if (attempt && attempt.resetAt > now && attempt.count >= ADMIN_MAX_FAILED_ATTEMPTS) {
+    return res.status(429).json({
+      error: 'Too many failed sign-in attempts. Please wait a few minutes and try again.'
+    });
+  }
+
+  const { password } = req.body || {};
+  if (typeof password !== 'string' || password.length === 0 || password.length > 128) {
+    return res.status(400).json({ error: 'Please enter your owner password.' });
+  }
+
+  if (!verifyAdminPassword(password)) {
+    const nextCount = attempt && attempt.resetAt > now ? attempt.count + 1 : 1;
+    adminLoginAttempts.set(clientKey, {
+      count: nextCount,
+      resetAt: attempt && attempt.resetAt > now ? attempt.resetAt : now + ADMIN_LOGIN_WINDOW_MS
+    });
+    return res.status(401).json({ error: 'Invalid owner password.' });
+  }
+
+  adminLoginAttempts.delete(clientKey);
+  const token = issueAdminSessionToken();
+  return res.json({
+    success: true,
+    token,
+    source
+  });
+});
+
+// Change Owner Admin Password (authenticated; disabled when managed by OWNER_ADMIN_PASSWORD env secret)
+app.post('/api/admin/auth/change-password', requireAdminAuth, (req, res) => {
+  if (getConfiguredEnvAdminPassword()) {
+    return res.status(409).json({
+      error: 'Your owner password is managed by the OWNER_ADMIN_PASSWORD environment secret. Update it in Settings -> Secrets.'
+    });
+  }
+
+  const { currentPassword, newPassword, confirmPassword } = req.body || {};
+  if (typeof currentPassword !== 'string' || !verifyAdminPassword(currentPassword)) {
+    return res.status(401).json({ error: 'Current password is incorrect.' });
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 128) {
+    return res.status(400).json({ error: 'New password must be between 8 and 128 characters.' });
+  }
+  if (typeof confirmPassword === 'string' && newPassword !== confirmPassword) {
+    return res.status(400).json({ error: 'New passwords do not match.' });
+  }
+
+  claimedAdminCredential = hashAdminPassword(newPassword);
+  adminSessions.clear();
+  const token = issueAdminSessionToken();
+  return res.json({
+    success: true,
+    token
+  });
+});
+
+// Sign Out Owner Admin session
+app.post('/api/admin/auth/logout', requireAdminAuth, (req, res) => {
+  const token = extractBearerToken(req);
+  if (token) {
+    adminSessions.delete(token);
+  }
+  return res.json({ success: true });
+});
+
+// Public Site Display Settings (banners, announcement text, maintenance flag)
+app.get('/api/admin/settings', (_req, res) => {
+  res.json({
+    settings: adminSettings
+  });
+});
+
+// Authenticated Site Owner Dashboard (settings + internal stats + cached reports)
+app.get('/api/admin/dashboard', requireAdminAuth, (_req, res) => {
   res.json({
     settings: adminSettings,
     stats: {
@@ -809,21 +1330,37 @@ app.get('/api/admin/settings', (req, res) => {
       cachedAiReportsCount: Object.keys(aiReportsCache).length,
       totalCostSavedUsd: Number((cacheStats.geminiHits * 0.03 + cacheStats.liveSyncHits * 0.005).toFixed(2))
     },
-    cachedReports: Object.values(aiReportsCache)
+    cachedReports: Object.values(aiReportsCache),
+    authSource: getAdminAuthSource()
   });
 });
 
-// Update Site Settings
-app.post('/api/admin/settings', (req, res) => {
+// Update Site Settings (Owner Admin only)
+app.post('/api/admin/settings', requireAdminAuth, (req, res) => {
   const newSettings = req.body;
-  if (newSettings) {
-    if (newSettings.leftAd) adminSettings.leftAd = { ...adminSettings.leftAd, ...newSettings.leftAd };
-    if (newSettings.rightAd) adminSettings.rightAd = { ...adminSettings.rightAd, ...newSettings.rightAd };
-    if (newSettings.mobileAd) adminSettings.mobileAd = { ...adminSettings.mobileAd, ...newSettings.mobileAd };
-    if (typeof newSettings.cacheTtlMinutes === 'number') adminSettings.cacheTtlMinutes = newSettings.cacheTtlMinutes;
-    if (newSettings.aiModelPreference) adminSettings.aiModelPreference = newSettings.aiModelPreference;
+  if (newSettings && typeof newSettings === 'object') {
+    if (newSettings.leftAd && typeof newSettings.leftAd === 'object') {
+      adminSettings.leftAd = sanitizeAdPatch(adminSettings.leftAd, newSettings.leftAd);
+    }
+    if (newSettings.rightAd && typeof newSettings.rightAd === 'object') {
+      adminSettings.rightAd = sanitizeAdPatch(adminSettings.rightAd, newSettings.rightAd);
+    }
+    if (newSettings.mobileAd && typeof newSettings.mobileAd === 'object') {
+      adminSettings.mobileAd = sanitizeAdPatch(adminSettings.mobileAd, newSettings.mobileAd);
+    }
+    if (typeof newSettings.cacheTtlMinutes === 'number' && Number.isFinite(newSettings.cacheTtlMinutes)) {
+      adminSettings.cacheTtlMinutes = Math.min(120, Math.max(5, Math.round(newSettings.cacheTtlMinutes)));
+    }
+    if (typeof newSettings.aiModelPreference === 'string') {
+      const allowedModels = new Set(['gemini-3.6-flash', 'gemini-3.5-pro']);
+      if (allowedModels.has(newSettings.aiModelPreference)) {
+        adminSettings.aiModelPreference = newSettings.aiModelPreference;
+      }
+    }
     if (typeof newSettings.maintenanceMode === 'boolean') adminSettings.maintenanceMode = newSettings.maintenanceMode;
-    if (typeof newSettings.announcementText === 'string') adminSettings.announcementText = newSettings.announcementText;
+    if (typeof newSettings.announcementText === 'string') {
+      adminSettings.announcementText = newSettings.announcementText.slice(0, 280);
+    }
     if (typeof newSettings.autoSyncEnabled === 'boolean') adminSettings.autoSyncEnabled = newSettings.autoSyncEnabled;
   }
   res.json({ success: true, settings: adminSettings });
@@ -842,8 +1379,8 @@ app.post('/api/admin/ad-click', (req, res) => {
   res.json({ success: true, leftClicks: adminSettings.leftAd.clicks, rightClicks: adminSettings.rightAd.clicks });
 });
 
-// Clear Cache
-app.post('/api/admin/clear-cache', async (req, res) => {
+// Clear Cache (Owner Admin only)
+app.post('/api/admin/clear-cache', requireAdminAuth, async (req, res) => {
   const { target } = req.body || {};
   if (target === 'ai' || target === 'all') {
     Object.keys(aiReportsCache).forEach((k) => delete aiReportsCache[k]);
@@ -852,10 +1389,10 @@ app.post('/api/admin/clear-cache', async (req, res) => {
     allFixturesCache = [];
     await syncLiveFixtures();
   }
-  res.json({ 
-    success: true, 
+  res.json({
+    success: true,
     message: `Cleared cache for target: ${target}`,
-    activeVerifiedFixturesCount: allFixturesCache.length 
+    activeVerifiedFixturesCount: allFixturesCache.length
   });
 });
 
@@ -921,9 +1458,62 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false
+      },
       appType: 'spa'
     });
+
+    // Serve a WebSocket-free /@vite/client shim so CSS injection and hot context APIs work
+    // without attempting an unreachable HMR WebSocket connection behind reverse proxies.
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {}
+  };
+}
+export function injectQuery(url) {
+  return url;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
